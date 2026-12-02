@@ -72,3 +72,26 @@ def test_check_for_updates_needs_the_token_and_wakes_the_checker(isolated, monke
         server.shutdown()
     assert woken == [True]
     assert "Binjari <b>" in page and "__VERSION__" not in page
+
+
+def test_edit_endpoint_changes_the_server(isolated, monkeypatch):
+    import json
+    import urllib.request
+
+    from binjari import inventory, update
+    from binjari.app import start_server
+
+    monkeypatch.setattr(update, "start", lambda *a: None)
+    inventory.ensure_config()
+    inventory.add_server("lab1", "192.0.2.10", "alice", 22, "s3cret")
+    server, url = start_server()
+    try:
+        token = urllib.request.urlopen(url).read().decode().split('const TOKEN = "')[1].split('"')[0]
+        body = json.dumps({"alias": "gpu1", "hostname": "192.0.2.20", "user": "bob", "port": 2200}).encode()
+        req = urllib.request.Request(url + "api/servers/lab1", data=body, method="POST",
+                                     headers={"X-Token": token, "Content-Type": "application/json"})
+        assert urllib.request.urlopen(req).status == 200
+    finally:
+        server.shutdown()
+    assert inventory.load_servers() == [inventory.Server("gpu1", "192.0.2.20", "bob", 2200)]
+    assert inventory.load_passwords(["gpu1"]) == {"gpu1": "s3cret"}

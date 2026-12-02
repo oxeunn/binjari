@@ -31,7 +31,7 @@
 - **One window for all your servers.** A card per server with CPU load, RAM, disk, and every GPU's utilization, memory, temperature, and the last ten minutes of activity. Choose two, three (the default), or four columns under the **settings** button; more servers wrap onto the next rows. Every card is the height of a four-GPU server, and a server with more GPUs gets a wider card with its GPUs four to a column. To rearrange, drag a card by its title row onto another card: the two trade places and the rest stay put.
 - **Who is running what.** Each busy GPU shows a chip per user with the memory they hold. Hover a chip to see the full commands they run, such as `python -u -m train --config ~/configs/h64.yaml`; data-loader workers fold into one line.
 - **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`. The header counts them, and clicking the count lists where they are.
-- **Manage servers in the app.** Add, remove, and change passwords from the window. Servers that accept your SSH key need no password.
+- **Manage servers in the app.** Add, edit, and remove servers from the window: name, address, user, port, and password. Servers that accept your SSH key need no password.
 - **Updates itself.** When a newer release is out, Binjari downloads it in the background, checks it against the release's checksum, and offers **Restart to update**. If you keep working, it installs when you quit.
 - **Agentless.** Binjari connects over SSH and runs `nvidia-smi` and `ps` every 10 seconds. Nothing is installed or left running on the servers.
 
@@ -74,7 +74,7 @@ certutil -hashfile Binjari-Setup.exe SHA256      # Windows
 2. Enter a short name (`lab-a100`), the host name or IP address, your user name, and the port if it is not 22.
 3. Enter the password, or leave it empty if the server accepts your SSH key.
 
-The card fills in within a few seconds. To change a password or remove a server, use the **⋯** menu on its card.
+The card fills in within a few seconds. To edit a server (its name, address, user, port, or password) or remove it, use the **⋯** menu on its card.
 
 ## Where your data lives
 

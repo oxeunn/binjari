@@ -102,3 +102,34 @@ def test_reorder_keeps_pattern_blocks_in_place(config):
     assert inventory.load_servers()[2].port == 2222
     with pytest.raises(InventoryError):
         inventory.reorder_servers(["three", "one"])
+
+
+def test_edit_server_keeps_position_other_lines_and_password(config, isolated):
+    inventory.add_server("lab1", "192.0.2.10", "alice", 22, "s3cret")
+    inventory.add_server("lab2", "192.0.2.11", "alice", 2222, "")
+    config.write_text(config.read_text().replace("    HostName 192.0.2.10\n",
+                                                 "    Hostname 192.0.2.10\n    ProxyJump gate\n"))
+
+    inventory.update_server("lab1", "lab1", "192.0.2.20", "bob", 2200, None)
+    assert inventory.load_servers()[0] == inventory.Server("lab1", "192.0.2.20", "bob", 2200)
+    assert "ProxyJump gate" in config.read_text() and "192.0.2.10" not in config.read_text()
+    assert inventory.load_passwords(["lab1"]) == {"lab1": "s3cret"}
+
+    inventory.update_server("lab2", "lab2", "192.0.2.11", "alice", 22, "new")
+    assert "Port 2222" not in config.read_text()
+    assert inventory.load_passwords(["lab2"]) == {"lab2": "new"}
+
+
+def test_rename_moves_the_password_and_keeps_the_order(config, isolated):
+    inventory.add_server("lab1", "192.0.2.10", "alice", 22, "s3cret")
+    inventory.add_server("lab2", "192.0.2.11", "alice", 22, "")
+
+    inventory.update_server("lab1", "gpu1", "192.0.2.10", "alice", 22, None)
+    assert aliases() == ["gpu1", "lab2"]
+    assert json.loads(isolated.store[("Binjari", "passwords")]) == {"gpu1": "s3cret"}
+
+    with pytest.raises(InventoryError):
+        inventory.update_server("gpu1", "lab2", "192.0.2.10", "alice", 22, None)
+    with pytest.raises(InventoryError):
+        inventory.update_server("nope", "nope", "192.0.2.10", "alice", 22, None)
+    assert aliases() == ["gpu1", "lab2"]

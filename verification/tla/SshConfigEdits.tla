@@ -18,6 +18,12 @@
 (*   reorder_servers(inventory.py)  Read: path.read_text(), refusing a list   *)
 (*                                  that does not name every server. Truncate *)
 (*                                  + Write: path.write_text().               *)
+(*   update_server  (inventory.py)  Check: load_servers() refuses a missing  *)
+(*                                  server or a new alias already in use.     *)
+(*                                  Read: path.read_text(). Write: the block  *)
+(*                                  renamed in place. Only renames are        *)
+(*                                  modeled; other fields leave the list as   *)
+(*                                  it was.                                   *)
 (*   poll           (app.py Monitor.poll_once -> load_servers)  Read. A server *)
 (*                                  missing from that read is "forgotten" by  *)
 (*                                  Prober._forget: its failure record (and   *)
@@ -32,13 +38,14 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 
 CONSTANTS
     Initial,    \* the aliases in ssh_config at the start, e.g. <<"a", "b">>
-    Requests,   \* [id |-> [op |-> "add"|"remove"|"reorder", arg |-> alias or order]]
+    Requests,   \* [id |-> [op |-> "add"|"remove"|"reorder"|"rename", arg |-> alias, order, or <<from, to>>]]
     LOCKED,       \* TRUE: one lock around each whole edit (the code has none)
     ATOMIC_WRITE  \* TRUE: os.replace of a finished temporary file (the code uses write_text)
 
 Ids == DOMAIN Requests
 Range(s) == {s[i] : i \in 1..Len(s)}
 Without(s, x) == SelectSeq(s, LAMBDA y : y # x)
+Rename(s, x, y) == [k \in 1..Len(s) |-> IF s[k] = x THEN y ELSE s[k]]
 
 VARIABLES
     file,       \* the aliases currently in ssh_config, in order
@@ -103,6 +110,20 @@ ReorderRead(i) ==
             /\ UNCHANGED <<file, result>>
     /\ UNCHANGED reads
 
+(* update_server, renaming arg[1] to arg[2] ---------------------------------- *)
+RenameCheck(i) ==
+    /\ Requests[i].op = "rename" /\ pc[i] = "check" /\ MayRun(i)
+    /\ IF Requests[i].arg[1] \notin Range(file) \/ Requests[i].arg[2] \in Range(file)
+       THEN Finish(i, "refused") /\ Release /\ UNCHANGED <<file, snap>>
+       ELSE Goto(i, "read") /\ Hold(i) /\ UNCHANGED <<file, snap, result>>
+    /\ UNCHANGED reads
+
+RenameRead(i) ==
+    /\ Requests[i].op = "rename" /\ pc[i] = "read" /\ MayRun(i)
+    /\ snap' = [snap EXCEPT ![i] = Rename(file, Requests[i].arg[1], Requests[i].arg[2])]
+    /\ Goto(i, IF ATOMIC_WRITE THEN "write" ELSE "truncate")
+    /\ UNCHANGED <<file, result, reads, lockHolder>>
+
 (* path.write_text(): empty the file, then write. Shared by remove and reorder. *)
 Truncate(i) ==
     /\ pc[i] = "truncate" /\ ~ATOMIC_WRITE /\ MayRun(i)
@@ -122,7 +143,7 @@ Poll ==
 
 Next ==
     \/ \E i \in Ids : AddCheck(i) \/ AddAppend(i) \/ RemoveCheck(i) \/ RemoveRead(i)
-                      \/ ReorderRead(i) \/ Truncate(i) \/ Write(i)
+                      \/ ReorderRead(i) \/ RenameCheck(i) \/ RenameRead(i) \/ Truncate(i) \/ Write(i)
     \/ Poll
 
 Spec == Init /\ [][Next]_vars
@@ -131,9 +152,12 @@ Spec == Init /\ [][Next]_vars
 (* Properties *)
 
 Done == \A i \in Ids : pc[i] = "done"
-Added == {Requests[i].arg : i \in {j \in Ids : Requests[j].op = "add" /\ result[j] = "ok"}}
-Removed == {Requests[i].arg : i \in {j \in Ids : Requests[j].op = "remove" /\ result[j] = "ok"}}
-NeverRemoved == Range(Initial) \ {Requests[i].arg : i \in {j \in Ids : Requests[j].op = "remove"}}
+\* A successful rename removes its old alias and adds its new one.
+OkIds(op) == {j \in Ids : Requests[j].op = op /\ result[j] = "ok"}
+Added == {Requests[i].arg : i \in OkIds("add")} \cup {Requests[i].arg[2] : i \in OkIds("rename")}
+Removed == {Requests[i].arg : i \in OkIds("remove")} \cup {Requests[i].arg[1] : i \in OkIds("rename")}
+NeverRemoved == Range(Initial) \ ({Requests[i].arg : i \in {j \in Ids : Requests[j].op = "remove"}}
+                                  \cup {Requests[i].arg[1] : i \in {j \in Ids : Requests[j].op = "rename"}})
 
 \* A server whose add succeeded is still listed once every request has finished (unless removed).
 NoLostServer == Done => (Added \ Removed) \subseteq Range(file)

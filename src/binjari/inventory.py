@@ -220,7 +220,7 @@ def _reorder_servers(aliases: list[str]) -> None:
     _write_atomic(path, re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n")
 
 
-def add_server(alias: str, hostname: str, user: str, port: int, password: str) -> Server:
+def _validate(alias: str, hostname: str, user: str, port: int) -> None:
     if not ALIAS_RE.match(alias):
         raise InventoryError("alias may use letters, digits, '.', '_' and '-' only")
     if not HOSTNAME_RE.match(hostname):
@@ -229,6 +229,10 @@ def add_server(alias: str, hostname: str, user: str, port: int, password: str) -
         raise InventoryError("user name looks invalid")
     if not 1 <= port <= 65535:
         raise InventoryError("port must be 1-65535")
+
+
+def add_server(alias: str, hostname: str, user: str, port: int, password: str) -> Server:
+    _validate(alias, hostname, user, port)
     block = f"\nHost {alias}\n    HostName {hostname}\n    User {user}\n"
     if port != 22:
         block += f"    Port {port}\n"
@@ -262,3 +266,42 @@ def _remove_server(alias: str) -> None:
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip("\n") + "\n"
     _write_atomic(path, text)
     set_password(alias, "")
+
+
+def update_server(old_alias: str, alias: str, hostname: str, user: str, port: int,
+                  password: str | None) -> Server:
+    """Change a server's alias, HostName, User, and Port in place, keeping its position and its
+    other lines (such as ProxyJump). A password of None keeps the stored one, under the new
+    alias if the server was renamed."""
+    _validate(alias, hostname, user, port)
+    with _edit_lock:
+        existing = {s.alias for s in load_servers()}
+        if old_alias not in existing:
+            raise InventoryError(f"{old_alias} does not exist")
+        if alias != old_alias and alias in existing:
+            raise InventoryError(f"{alias} already exists")
+        if password is None and alias != old_alias:
+            password = load_passwords([old_alias]).get(old_alias, "")
+        if password is not None:  # first, so a refused keychain leaves the file unchanged
+            set_password(alias, password)
+        path = ssh_config_path()
+        blocks: list[list[str]] = [[]]
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.split()[:1] and line.split()[0].lower() == "host":
+                blocks.append([])
+            blocks[-1].append(line)
+        settings = [f"    HostName {hostname}", f"    User {user}"] + ([f"    Port {port}"] if port != 22 else [])
+        for i, block in enumerate(blocks[1:], 1):
+            if _plain_alias(block[0]) == old_alias:
+                body = block[1:]
+                while body and not body[-1].strip():  # keep the blank lines between blocks
+                    body.pop()
+                gap = block[1 + len(body):]
+                kept = [line for line in body
+                        if not (line.split()[:1] and line.split()[0].lower() in ("hostname", "user", "port"))]
+                blocks[i] = [f"Host {alias}"] + settings + kept + gap
+        text = "\n".join(line for b in blocks for line in b)
+        _write_atomic(path, re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n")
+        if alias != old_alias:
+            set_password(old_alias, "")
+    return Server(alias, hostname, user, port)

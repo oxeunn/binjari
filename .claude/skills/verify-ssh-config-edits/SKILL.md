@@ -1,13 +1,13 @@
 ---
 name: verify-ssh-config-edits
-description: Model-checks (TLA+/TLC) concurrent edits of Binjari's server list, ssh_config, against lost, resurrected, or duplicated servers and polls that read a half-written file. Use before committing changes to add_server, remove_server, reorder_servers, load_servers, or set_password's callers in src/binjari/inventory.py, to how app.py serves requests or polls, or to Prober._forget, and when asked whether a server can vanish or reappear.
+description: Model-checks (TLA+/TLC) concurrent edits of Binjari's server list, ssh_config, against lost, resurrected, or duplicated servers and polls that read a half-written file. Use before committing changes to add_server, update_server, remove_server, reorder_servers, load_servers, or set_password's callers in src/binjari/inventory.py, to how app.py serves requests or polls, or to Prober._forget, and when asked whether a server can vanish or reappear.
 ---
 
 # Verify ssh_config edits
 
-Every request to the app runs on its own thread (`ThreadingHTTPServer` in `src/binjari/app.py`), and the poll thread (`Monitor.run_forever` → `Monitor.poll_once` → `inventory.load_servers`) reads the same file every 10 seconds. The edits in `src/binjari/inventory.py` read the file, then write it, with no lock, and `Path.write_text` empties the file before writing. Two requests close together, a double click on **Add**, or two app windows can interleave those steps.
+Every request to the app runs on its own thread (`ThreadingHTTPServer` in `src/binjari/app.py`), and the poll thread (`Monitor.run_forever` → `Monitor.poll_once` → `inventory.load_servers`) reads the same file every 10 seconds. Before 1.1.3 the edits in `src/binjari/inventory.py` read the file, then wrote it, with no lock, and `Path.write_text` emptied the file before writing. Two requests close together, a double click on **Add**, or two app windows can interleave those steps.
 
-`verification/tla/SshConfigEdits.tla` models the file as the list of plain `Host` aliases and each edit as the steps the code takes; `verification/tla/MC.tla` fixes the scenario: the file lists `a, b` while the user adds `c`, adds `c` again, removes `a`, and drags the cards into the order `b, a`. TLC explores every interleaving of those requests with the poll thread.
+`verification/tla/SshConfigEdits.tla` models the file as the list of plain `Host` aliases and each edit as the steps the code takes; `verification/tla/MC.tla` fixes the scenario: the file lists `a, b, z` while the user adds `c`, adds `c` again, removes `a`, drags the cards into the order `b, z, a`, and renames `b` to `c` (Edit server). `z` is touched by no request, so `PollSeesEveryServer` always has a server to watch. TLC explores every interleaving of those requests with the poll thread.
 
 ## Properties
 
@@ -41,7 +41,7 @@ Read every result with the pstack `/statechart` skill: it turns each invariant v
 
 `before-fix.cfg` is the check's proof that it bites; if it ever passes, the model has lost its teeth. Its shortest traces, in the code's terms:
 
-1. **Duplicate.** Two `add_server("c")` calls both run `load_servers()` and see no `c`; both append, so `c` is listed twice.
+1. **Duplicate.** Two `add_server("c")` calls both run `load_servers()` and see no `c`; both append, so `c` is listed twice. Renaming `b` to `c` races an add of `c` the same way.
 2. **Lost add.** `reorder_servers` reads `a, b`; `add_server("c")` appends `c`; `reorder_servers` empties the file and writes `b, a`. `c` is gone though its add returned OK.
 3. **Resurrected removal.** `remove_server("a")` and `reorder_servers` both read `a, b`; the remove writes `b`; the reorder then writes `b, a`. `a` is back.
 4. **Poll reads an empty file.** `write_text` empties the file before writing; the poll thread's `load_servers()` reads it in that instant, sees no servers, and `Prober._forget` drops every server's backoff and connection.
@@ -67,9 +67,10 @@ Read every result with the pstack `/statechart` skill: it turns each invariant v
 | Model step | Code |
 | --- | --- |
 | `AddCheck`, `AddAppend` | `inventory.add_server`: `load_servers()` duplicate check; `_write_atomic(path, old + block)` |
+| `RenameCheck`, `RenameRead`, `Write` | `inventory.update_server`: `load_servers()` refuses a missing server or a taken alias; `path.read_text()`; `_write_atomic` with the block renamed in place (edits that keep the alias leave the list unchanged and are not modeled) |
 | `RemoveCheck`, `RemoveRead`, `Truncate`, `Write` | `inventory.remove_server` → `_remove_server`: `load_servers()`, `path.read_text()`, `_write_atomic` |
 | `ReorderRead`, `Truncate`, `Write` | `inventory.reorder_servers` → `_reorder_servers`: `path.read_text()`, `_write_atomic` |
-| `LOCKED` | `inventory._edit_lock`, held by `add_server`, `remove_server`, `reorder_servers` |
+| `LOCKED` | `inventory._edit_lock`, held by `add_server`, `update_server`, `remove_server`, `reorder_servers` |
 | `ATOMIC_WRITE` | `inventory._write_atomic`: `tempfile.mkstemp` in the same folder, `os.fsync`, `os.replace` |
 | `Poll` | `app.Monitor.poll_once` → `inventory.load_servers`; consequence in `probe.Prober._forget` |
 | concurrency | `app.start_server`: `ThreadingHTTPServer`, `Monitor.run_forever` thread |

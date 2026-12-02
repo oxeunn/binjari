@@ -28,7 +28,7 @@ from urllib.parse import unquote
 from binjari import __version__, update
 from binjari.inventory import (InventoryError, KeychainUnavailable, add_server, data_dir, ensure_config,
                                load_passwords, load_servers, remove_server, reorder_servers, retry_keychain,
-                               set_password)
+                               update_server)
 from binjari.probe import Prober, Status, error_status
 
 HOST = "127.0.0.1"
@@ -193,11 +193,13 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                     monitor.retry_now(unquote(self.path.removeprefix("/api/servers/").removesuffix("/retry")))
                     self._json(HTTPStatus.OK, {"ok": True})
                     return
-                elif self.path.startswith("/api/servers/") and self.path.endswith("/password"):
-                    alias = unquote(self.path.removeprefix("/api/servers/").removesuffix("/password"))
-                    if alias not in {s.alias for s in load_servers()}:
-                        raise InventoryError(f"{alias} does not exist")
-                    set_password(alias, str(self._body().get("password", "")))
+                elif self.path.startswith("/api/servers/"):  # edit; an omitted password keeps the stored one
+                    body = self._body()
+                    password = body.get("password")
+                    update_server(unquote(self.path.removeprefix("/api/servers/")),
+                                  str(body.get("alias", "")).strip(), str(body.get("hostname", "")).strip(),
+                                  str(body.get("user", "")).strip(), int(body.get("port") or 22),
+                                  None if password is None else str(password))
                 else:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return

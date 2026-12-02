@@ -206,7 +206,7 @@
 
 <dialog id="add-dialog">
   <form id="add-form" method="dialog">
-    <h2>Add server</h2>
+    <h2 id="add-title">Add server</h2>
     <label for="f-alias">Alias</label>
     <input id="f-alias" name="alias" placeholder="lab2" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]*">
     <div class="row2">
@@ -217,27 +217,15 @@
     <input id="f-user" name="user" placeholder="alice" required>
     <label for="f-pass">Password</label>
     <input id="f-pass" name="password" type="password" autocomplete="new-password">
-    <div class="hint">Stored encrypted in config/secrets.enc.yaml. Leave empty if the server uses an SSH key.</div>
+    <div class="hint" id="pass-hint"></div>
     <div class="form-error" id="add-error"></div>
     <div class="actions">
       <button type="button" data-close>Cancel</button>
-      <button type="submit" class="primary">Add</button>
+      <button type="submit" class="primary" id="add-submit">Add</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="pass-dialog">
-  <form id="pass-form" method="dialog">
-    <h2>Change password for <span id="pass-alias"></span></h2>
-    <label for="p-pass">New password</label>
-    <input id="p-pass" name="password" type="password" autocomplete="new-password" required>
-    <div class="form-error" id="pass-error"></div>
-    <div class="actions">
-      <button type="button" data-close>Cancel</button>
-      <button type="submit" class="primary">Save</button>
-    </div>
-  </form>
-</dialog>
 
 <script>
 const TOKEN = "__TOKEN__";
@@ -247,6 +235,7 @@ const GPUS_PER_COLUMN = 4;
 const CLIENT_REFRESH_MS = 3000;
 const $ = (id) => document.getElementById(id);
 let lastJson = "";
+let lastData = {};
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const gb = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1);
@@ -277,7 +266,7 @@ function metric(label, value, fraction, title = "") {
 function card(s) {
   const addr = `${esc(s.user)}@${esc(s.hostname)}${s.port !== 22 ? ":" + s.port : ""}`;
   const menu = `<div class="menu"><button title="More" data-menu>⋯</button><div class="menu-list">
-      <button data-action="password" data-alias="${esc(s.alias)}">Change password</button>
+      <button data-action="edit" data-alias="${esc(s.alias)}">Edit server</button>
       <button class="danger" data-action="remove" data-alias="${esc(s.alias)}">Remove server</button></div></div>`;
   const head = `<div class="card-head" title="Drag to reorder"><span class="grip">⠿</span>
       <span class="dot ${s.error ? "down" : ""}"></span><span class="alias">${esc(s.alias)}</span>
@@ -380,7 +369,7 @@ async function refresh() {
     const data = await resp.json();
     const json = JSON.stringify(data);
     if (json !== lastJson && !document.querySelector(".menu.open") && !dragAlias && !tipEl.classList.contains("show")) {
-      lastJson = json; render(data);
+      lastJson = json; lastData = data; render(data);
     }
     const age = data.updated ? (Date.now() - new Date(data.updated)) / 1000 : Infinity;
     const stale = age > (data.interval_s || 10) * 3;
@@ -413,11 +402,31 @@ function wireDialog(dialog, form, errorEl, submit) {
   };
 }
 
-wireDialog($("add-dialog"), $("add-form"), $("add-error"), (v) => api("POST", "/api/servers", { ...v, port: Number(v.port || 22) }));
-let passAlias = "";
-wireDialog($("pass-dialog"), $("pass-form"), $("pass-error"),
-           (v) => api("POST", `/api/servers/${encodeURIComponent(passAlias)}/password`, v));
-$("add-btn").onclick = () => { $("add-error").textContent = ""; $("add-dialog").showModal(); $("f-alias").focus(); };
+// One dialog adds a server (editAlias null) or edits one; editing with the password left empty
+// keeps the stored password.
+let editAlias = null;
+wireDialog($("add-dialog"), $("add-form"), $("add-error"), (v) => {
+  const body = { ...v, port: Number(v.port || 22) };
+  if (editAlias === null) return api("POST", "/api/servers", body);
+  if (!body.password) delete body.password;
+  return api("POST", `/api/servers/${encodeURIComponent(editAlias)}`, body);
+});
+function openServerDialog(server) {
+  editAlias = server ? server.alias : null;
+  const form = $("add-form");
+  form.reset();
+  if (server) for (const k of ["alias", "hostname", "user", "port"]) form.elements[k].value = server[k];
+  $("add-title").textContent = server ? `Edit ${server.alias}` : "Add server";
+  $("add-submit").textContent = server ? "Save" : "Add";
+  $("f-pass").placeholder = server ? "Unchanged" : "";
+  $("pass-hint").textContent = server
+    ? "Leave empty to keep the stored password. Stored in your system keychain."
+    : "Stored in your system keychain. Leave empty if the server accepts your SSH key.";
+  $("add-error").textContent = "";
+  $("add-dialog").showModal();
+  $(server ? "f-host" : "f-alias").focus();
+}
+$("add-btn").onclick = () => openServerDialog(null);
 
 // The update part of the settings panel. Unlike the notice above the cards, it cannot be
 // dismissed, so a closed notice never hides an update.
@@ -491,9 +500,9 @@ document.addEventListener("click", async (e) => {
     action.disabled = true; action.textContent = "Retrying…";
     try { await api("POST", `/api/servers/${encodeURIComponent(alias)}/retry`); setTimeout(refresh, 1500); }
     catch (err) { alert(err.message); action.disabled = false; action.textContent = "Retry now"; }
-  } else if (action.dataset.action === "password") {
-    passAlias = alias; $("pass-alias").textContent = alias; $("pass-error").textContent = "";
-    $("pass-dialog").showModal(); $("p-pass").focus();
+  } else if (action.dataset.action === "edit") {
+    const server = (lastData.servers || []).find((s) => s.alias === alias);
+    if (server) openServerDialog(server);
   } else if (action.dataset.action === "remove" && confirm(`Remove ${alias}? Its Host entry and stored password are deleted.`)) {
     try { await api("DELETE", `/api/servers/${encodeURIComponent(alias)}`); lastJson = ""; setTimeout(refresh, 1500); }
     catch (err) { alert(err.message); }
