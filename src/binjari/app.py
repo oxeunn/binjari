@@ -25,10 +25,10 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import unquote
 
-from binjari import __version__, update
+from binjari import __version__, sshkey, update
 from binjari.inventory import (InventoryError, KeychainUnavailable, add_server, data_dir, ensure_config,
                                load_passwords, load_servers, remove_server, reorder_servers, retry_keychain,
-                               update_server)
+                               update_server, validate_target)
 from binjari.probe import Prober, Status, error_status
 
 HOST = "127.0.0.1"
@@ -162,6 +162,13 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                 self._send(HTTPStatus.OK, icon, "image/png")
             elif self.path == "/api/status":
                 self._json(HTTPStatus.OK, monitor.snapshot())
+            elif self.path == "/api/ssh-key":
+                if not self._authorized():
+                    return
+                try:
+                    self._json(HTTPStatus.OK, {"public_key": sshkey.public_key()})
+                except OSError as exc:
+                    self._json(HTTPStatus.BAD_REQUEST, {"error": f"could not create the key: {exc}"})
             elif self.path == "/api/ping":
                 self._json(HTTPStatus.OK, {"app": "binjari"})
             else:
@@ -187,6 +194,18 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                     update.restart_now()
                     self._json(HTTPStatus.OK, {"ok": True})
                     return
+                elif self.path == "/api/ssh-key/install":
+                    body = self._body()
+                    hostname, user = str(body.get("hostname", "")).strip(), str(body.get("user", "")).strip()
+                    port = int(body.get("port") or 22)
+                    validate_target(hostname, user, port)
+                    alias = str(body.get("alias") or "")
+                    password = str(body.get("password") or "")
+                    if not password and alias:  # editing a server: install with its stored password
+                        password = load_passwords([alias]).get(alias, "")
+                    if not password:
+                        raise InventoryError("enter the server's password to install the key")
+                    sshkey.install_key(hostname, user, port, password)
                 elif self.path == "/api/order":
                     reorder_servers([str(a) for a in self._body().get("aliases", [])])
                 elif self.path.startswith("/api/servers/") and self.path.endswith("/retry"):

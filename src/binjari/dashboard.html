@@ -175,6 +175,19 @@
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
   .form-error { color: var(--hot); font-size: 13px; margin-top: 10px; min-height: 1em; }
   .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  dialog label.check { display: flex; align-items: center; gap: 6px; color: var(--text); font-size: 13px; margin-top: 12px; }
+  dialog label.check input { width: auto; margin: 0; }
+  #key-panel { margin-top: 8px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  #key-panel .hint { margin-top: 0; }
+  #key-panel .hint + .hint { margin-top: 12px; }
+  .key-line { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .key-line code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                   font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
+  .key-line button, .install-row button { flex: none; padding: 4px 10px; font-size: 13px; }
+  .install-row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  .install-row input { width: 90px; padding: 4px 8px; }
+  #install-state { margin-top: 0; min-width: 0; }
+  #install-state.done { color: var(--ok); }
   @media (max-width: 560px) {
     header, main { padding-left: 16px; padding-right: 16px; }
   }
@@ -218,6 +231,18 @@
     <label for="f-pass">Password</label>
     <input id="f-pass" name="password" type="password" autocomplete="new-password">
     <div class="hint" id="pass-hint"></div>
+    <label class="check"><input type="checkbox" id="f-use-key" name="use_key">
+      Log in with an SSH key (don't store the password)</label>
+    <div id="key-panel" hidden>
+      <div class="hint">Binjari's public key</div>
+      <div class="key-line"><code id="key-text">loading…</code><button type="button" id="key-copy">Copy</button></div>
+      <div class="hint">Install it on the server</div>
+      <div class="install-row">
+        <input id="f-install-port" type="number" min="1" max="65535" aria-label="Port to install the key through">
+        <button type="button" id="key-install">Install key</button>
+        <span class="hint" id="install-state"></span>
+      </div>
+    </div>
     <div class="form-error" id="add-error"></div>
     <div class="actions">
       <button type="button" data-close>Cancel</button>
@@ -407,8 +432,11 @@ function wireDialog(dialog, form, errorEl, submit) {
 let editAlias = null;
 wireDialog($("add-dialog"), $("add-form"), $("add-error"), (v) => {
   const body = { ...v, port: Number(v.port || 22) };
+  const useKey = !!body.use_key;
+  delete body.use_key;
+  if (useKey) body.password = "";  // an empty password stores none, and removes the stored one
   if (editAlias === null) return api("POST", "/api/servers", body);
-  if (!body.password) delete body.password;
+  if (!useKey && !body.password) delete body.password;
   return api("POST", `/api/servers/${encodeURIComponent(editAlias)}`, body);
 });
 function openServerDialog(server) {
@@ -419,14 +447,66 @@ function openServerDialog(server) {
   $("add-title").textContent = server ? `Edit ${server.alias}` : "Add server";
   $("add-submit").textContent = server ? "Save" : "Add";
   $("f-pass").placeholder = server ? "Unchanged" : "";
-  $("pass-hint").textContent = server
-    ? "Leave empty to keep the stored password. Stored in your system keychain."
-    : "Stored in your system keychain. Leave empty if the server accepts your SSH key.";
+  showKeyPanel(false);
   $("add-error").textContent = "";
   $("add-dialog").showModal();
   $(server ? "f-host" : "f-alias").focus();
 }
 $("add-btn").onclick = () => openServerDialog(null);
+
+// With the box ticked the password is not stored; it is only what the "Install key" button
+// logs in with, once, to append Binjari's public key to the server's authorized_keys.
+const passHint = () => editAlias === null
+  ? "Stored in your system keychain. Leave empty if the server accepts your SSH key."
+  : "Leave empty to keep the stored password. Stored in your system keychain.";
+let keyShown = false;  // the key is fetched (and created) the first time the panel opens
+async function showKeyPanel(on) {
+  $("key-panel").hidden = !on;
+  $("pass-hint").textContent = on ? "Used once to install the key. Not stored." : passHint();
+  $("install-state").textContent = "";
+  $("install-state").className = "hint";
+  if (!on) return;
+  $("f-install-port").value = $("add-form").elements.port.value || 22;
+  if (keyShown) return;
+  try { $("key-text").textContent = (await api("GET", "/api/ssh-key")).public_key; keyShown = true; }
+  catch (err) { $("key-text").textContent = ""; $("add-error").textContent = err.message; }
+}
+$("f-use-key").onchange = (e) => showKeyPanel(e.target.checked);
+
+$("key-copy").onclick = async (e) => {
+  try {
+    await navigator.clipboard.writeText($("key-text").textContent);
+    e.target.textContent = "Copied";
+    setTimeout(() => { e.target.textContent = "Copy"; }, 1200);
+  } catch {  // no clipboard permission: select it so the user can copy it themselves
+    const range = document.createRange();
+    range.selectNodeContents($("key-text"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+};
+
+$("key-install").onclick = async (e) => {
+  const form = $("add-form"), state = $("install-state");
+  $("add-error").textContent = "";
+  state.className = "hint";
+  state.textContent = "Installing…";
+  e.target.disabled = true;
+  try {
+    await api("POST", "/api/ssh-key/install", {
+      hostname: form.elements.hostname.value.trim(), user: form.elements.user.value.trim(),
+      port: Number($("f-install-port").value || form.elements.port.value || 22),
+      password: $("f-pass").value, alias: editAlias,
+    });
+    state.className = "hint done";
+    state.textContent = "Installed. Save, and Binjari logs in with this key.";
+  } catch (err) {
+    state.textContent = "";
+    $("add-error").textContent = err.message;
+  } finally {
+    e.target.disabled = false;
+  }
+};
 
 // The update part of the settings panel. Unlike the notice above the cards, it cannot be
 // dismissed, so a closed notice never hides an update.

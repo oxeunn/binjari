@@ -1,3 +1,5 @@
+import pytest
+
 from binjari import inventory
 from binjari.app import Monitor
 
@@ -72,6 +74,46 @@ def test_check_for_updates_needs_the_token_and_wakes_the_checker(isolated, monke
         server.shutdown()
     assert woken == [True]
     assert "Binjari <b>" in page and "__VERSION__" not in page
+
+
+def test_install_endpoint_falls_back_to_the_stored_password(isolated, monkeypatch):
+    import json
+    import urllib.error
+    import urllib.request
+
+    from binjari import inventory, probe, sshkey, update
+    from binjari.app import start_server
+
+    monkeypatch.setattr(update, "start", lambda *a: None)
+    monkeypatch.setattr(probe.Prober, "poll", lambda self, servers, passwords: [])  # no real SSH
+    installed = []
+    monkeypatch.setattr(sshkey, "install_key", lambda *args: installed.append(args))
+    inventory.ensure_config()
+    inventory.add_server("lab1", "192.0.2.10", "alice", 2222, "s3cret")
+
+    def post(body, token):
+        headers = {"Content-Type": "application/json"} | ({"X-Token": token} if token else {})
+        req = urllib.request.Request(url + "api/ssh-key/install", data=json.dumps(body).encode(),
+                                     method="POST", headers=headers)
+        return urllib.request.urlopen(req)
+
+    server, url = start_server()
+    try:
+        token = urllib.request.urlopen(url).read().decode().split('const TOKEN = "')[1].split('"')[0]
+        with pytest.raises(urllib.error.HTTPError) as refused:
+            post({"hostname": "192.0.2.10", "user": "alice", "port": 22, "alias": "lab1"}, None)
+        assert refused.value.code == 403
+
+        assert post({"hostname": "192.0.2.10", "user": "alice", "port": 22,
+                     "password": "", "alias": "lab1"}, token).status == 200
+
+        with pytest.raises(urllib.error.HTTPError) as empty:
+            post({"hostname": "192.0.2.11", "user": "alice", "port": 22, "password": "", "alias": ""}, token)
+        assert empty.value.code == 400
+        assert "enter the server's password" in json.load(empty.value)["error"]
+    finally:
+        server.shutdown()
+    assert installed == [("192.0.2.10", "alice", 22, "s3cret")]
 
 
 def test_edit_endpoint_changes_the_server(isolated, monkeypatch):

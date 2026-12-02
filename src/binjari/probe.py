@@ -13,6 +13,7 @@ import logging
 
 import paramiko
 
+from binjari import sshkey
 from binjari.inventory import Server
 
 log = logging.getLogger(__name__)
@@ -223,7 +224,9 @@ class Prober:
         # With a stored password, skip key attempts: each failed key counts as a failed login
         # in the server's auth log and can trip fail2ban.
         use_keys = not password
+        own_key = sshkey.key_path()
         client.connect(server.hostname, port=server.port, username=server.user, password=password,
+                       key_filename=str(own_key) if use_keys and own_key.exists() else None,
                        look_for_keys=use_keys, allow_agent=use_keys,
                        timeout=CONNECT_TIMEOUT_S, auth_timeout=CONNECT_TIMEOUT_S, banner_timeout=CONNECT_TIMEOUT_S)
         client.get_transport().set_keepalive(30)

@@ -4,7 +4,8 @@ Servers live in <data dir>/ssh_config, in OpenSSH config format, so `ssh <alias>
 same file; the app shows them in the file's order. Passwords live in the operating system's
 keychain (macOS Keychain, Windows Credential Manager) as one entry, service "Binjari", account
 "passwords", holding {alias: password} as JSON. One entry means one access prompt after an
-update instead of one per server. An alias without a password logs in with the user's SSH keys.
+update instead of one per server. An alias without a password logs in with a key instead:
+Binjari's own (see sshkey.py) or the user's.
 """
 
 from __future__ import annotations
@@ -220,15 +221,20 @@ def _reorder_servers(aliases: list[str]) -> None:
     _write_atomic(path, re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n")
 
 
-def _validate(alias: str, hostname: str, user: str, port: int) -> None:
-    if not ALIAS_RE.match(alias):
-        raise InventoryError("alias may use letters, digits, '.', '_' and '-' only")
+def validate_target(hostname: str, user: str, port: int) -> None:
+    """Check what it takes to reach a server, with or without an alias for it."""
     if not HOSTNAME_RE.match(hostname):
         raise InventoryError("hostname looks invalid")
     if not USER_RE.match(user):
         raise InventoryError("user name looks invalid")
     if not 1 <= port <= 65535:
         raise InventoryError("port must be 1-65535")
+
+
+def _validate(alias: str, hostname: str, user: str, port: int) -> None:
+    if not ALIAS_RE.match(alias):
+        raise InventoryError("alias may use letters, digits, '.', '_' and '-' only")
+    validate_target(hostname, user, port)
 
 
 def add_server(alias: str, hostname: str, user: str, port: int, password: str) -> Server:

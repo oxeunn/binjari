@@ -3,8 +3,8 @@
     uv run python verification/login_attempts.py           # every scenario; exit 1 on a violation
     uv run python verification/login_attempts.py --list    # also print each scenario's outcome
 
-Runs the real Prober (binjari/probe.py) against a fake paramiko client and a fake clock,
-over every combination of:
+Runs the real Prober (binjari/probe.py) against a fake paramiko client and a fake clock, with
+Binjari's own key present in a throwaway data folder, over every combination of:
 
   * the failure Prober remembers before the poll: none, or a failure with the same server
     settings at count 1, 2 or 4 whose backoff is still running, or count 1 whose backoff ended;
@@ -22,7 +22,8 @@ between _fetch's steps (everything else in _fetch is quick Python under the GIL)
 
 Properties, from the promises in README.md "Gentle on your servers":
 
-  P1 keys-only-without-password  A login with a stored password never offers SSH keys or the agent.
+  P1 keys-only-without-password  A login with a stored password never offers SSH keys or the agent,
+                                 whether by searching for them, by the agent, or by naming a key file.
   P2 backoff-honored             A failure #n waits min(60 * 2^(n-1), 900) seconds: 1, 2,
                                  4 ... up to 15 minutes. The same settings are not tried again
                                  before that wait ends unless the user clicked Retry now or
@@ -40,17 +41,24 @@ exec_command() raises AttributeError; reading a closed channel returns b"".
 from __future__ import annotations
 
 import itertools
+import os
 import socket
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+os.environ["BINJARI_HOME"] = tempfile.mkdtemp(prefix="binjari-verification-")
 
 import paramiko  # noqa: E402
 
 from binjari import probe  # noqa: E402
 from binjari.inventory import Server  # noqa: E402
+from binjari.sshkey import key_path  # noqa: E402
+
+# Binjari's own key exists here, so every scenario covers the branch that would offer it.
+key_path().write_text("not a key; _client only tests whether the file is there\n")
 
 SERVER = Server("lab1", "192.0.2.10", "alice", 22)
 OLD_PW, NEW_PW = "old-pw", "new-pw"
@@ -131,9 +139,12 @@ class FakeSSHClient:
     def set_missing_host_key_policy(self, _):
         pass
 
-    def connect(self, hostname, port=22, username=None, password=None, look_for_keys=True, allow_agent=True, **_):
+    def connect(self, hostname, port=22, username=None, password=None, key_filename=None,
+                look_for_keys=True, allow_agent=True, **_):
         W.at("connect-entry")
-        W.attempts.append({"t": W.clock, "password": password, "keys": look_for_keys, "agent": allow_agent})
+        # Naming a key file offers that key, exactly like searching for keys does.
+        W.attempts.append({"t": W.clock, "password": password,
+                           "keys": look_for_keys or bool(key_filename), "agent": allow_agent})
         W.events.append(f"connect() attempt at t={W.clock - T0:+.0f}s with "
                         f"{'password ' + repr(password) if password else 'keys'} -> {W.connect}")
         if W.connect == "refused":

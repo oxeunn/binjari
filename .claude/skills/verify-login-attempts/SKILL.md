@@ -13,7 +13,7 @@ Binjari promises in README.md, "Gentle on your servers", that it never piles fai
 
 | ID | Plain statement | Harm if broken |
 | --- | --- | --- |
-| P1 keys-only-without-password | A login with a stored password never offers SSH keys or the agent. | Each rejected key is a failed login in the server's auth log; fail2ban bans the user. |
+| P1 keys-only-without-password | A login with a stored password never offers SSH keys or the agent, by searching for keys, by the agent, or by naming a key file (Binjari's own key, `sshkey.key_path()`, which the run creates in a throwaway data folder so every scenario covers that branch). | Each rejected key is a failed login in the server's auth log; fail2ban bans the user. |
 | P2 backoff-honored | Failure #n waits min(60·2^(n-1), 900) s: 1, 2, 4 ... 15 minutes. The same settings are not tried again before that wait ends unless the user clicked Retry now or changed the password first. | Repeated failed logins every poll (10 s) trip fail2ban. |
 | P3 retry-starts-over | After Retry now, a failure is failure #1 (60 s wait), never a count carried over from before the click. | Retry makes the wait longer instead of resetting it. |
 | P4 poll-survives-retry | `Prober._fetch` never raises. | An escaping exception aborts the whole poll, so no server's status updates that round. |
@@ -53,6 +53,7 @@ Any violation is new. `.github/workflows/build.yml` runs this check in the `test
 After editing the script, break the real code on purpose, run, and revert:
 
 - P1: in `Prober._client`, change `use_keys = not password` to `use_keys = True`. Expect P1 violated.
+- P1 (key file): in `Prober._client`, drop `use_keys and` from the `key_filename=` test, so the key is named even with a password. Expect P1 violated in 228 scenarios.
 - P2: in `Prober._fetch`, change the backoff test `if failure and failure.key == key and time.monotonic() < failure.retry_at:` to `if False:`. Expect P2 violated.
 - P2 (wait length): set `RETRY_BASE_S = 0` at the top of `probe.py`. Expect P2 violated with "failure #1 waits 0s, not 60s".
 - P3: in `Prober._fetch`'s `except` block, delete the line `failure = self._failures.get(server.alias)`. Expect P3 violated (failure #2 after Retry now).

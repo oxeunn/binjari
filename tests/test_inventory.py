@@ -133,3 +133,10 @@ def test_rename_moves_the_password_and_keeps_the_order(config, isolated):
     with pytest.raises(InventoryError):
         inventory.update_server("nope", "nope", "192.0.2.10", "alice", 22, None)
     assert aliases() == ["gpu1", "lab2"]
+
+
+def test_edit_with_an_empty_password_switches_to_ssh_keys(config, isolated):
+    inventory.add_server("lab1", "192.0.2.10", "alice", 22, "s3cret")
+    inventory.update_server("lab1", "lab1", "192.0.2.10", "alice", 2222, "")
+    assert inventory.load_passwords(["lab1"]) == {}
+    assert isolated.store == {}
