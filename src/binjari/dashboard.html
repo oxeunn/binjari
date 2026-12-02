@@ -78,7 +78,8 @@
   /* While dragging, the card's own slot shows where it will land. */
   .card.slot { background: color-mix(in srgb, var(--accent) 6%, transparent); border: 2px dashed var(--accent); box-shadow: none; }
   .card.slot > * { visibility: hidden; }
-  .ghost { position: fixed; z-index: 20; pointer-events: none; margin: 0; opacity: .95;
+  .card.swap-target { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .ghost { position: fixed; z-index: 20; pointer-events: none; margin: 0; opacity: .7;
            box-shadow: 0 18px 40px rgba(0,0,0,.22); transform: rotate(1deg); }
   .card.flash { outline: 2px solid var(--accent); outline-offset: 2px; }
   .alias { font-size: 16px; font-weight: 650; }
@@ -97,20 +98,30 @@
                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
   .bar > i { display: block; height: 100%; border-radius: 3px; transition: width .4s; }
-  .gpu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-  .gpu-table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 0 8px 6px 0; }
-  .gpu-table td { border-top: 1px solid var(--line); padding: 0 8px 0 0; vertical-align: middle; }
+  /* Fixed column widths spread the table over the whole card: before, Users took every spare
+     pixel, which crushed the numbers together on the left and left the chips with empty
+     space to their right. */
+  .gpu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; table-layout: fixed; }
+  .gpu-table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 0 12px 6px 0;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gpu-table td { border-top: 1px solid var(--line); padding: 0 12px 0 0; vertical-align: middle; overflow: hidden; }
+  .gpu-table td:last-child, .gpu-table th:last-child { padding-right: 0; }
+  col.c-idx { width: 40px; }
+  col.c-temp { width: 52px; }
+  col.c-model { width: 16%; }
+  col.c-util { width: 21%; }
+  col.c-spark { width: 15%; }
+  col.c-mem { width: 23%; }
   .gpu-table tbody tr { height: 36px; }  /* one fixed height per GPU, so every card lines up */
   .gpu-table tr.pad td { border-top-color: transparent; }
-  .gpu-table td.who { width: 100%; max-width: 0; }  /* users take the rest; extra chips are cut, not wrapped */
   .idx { display: inline-flex; justify-content: center; align-items: center; width: 26px; height: 22px; border-radius: 6px;
          background: var(--chip); font-weight: 600; font-size: 12px; }
   tr.free .idx { background: var(--free-bg); color: var(--ok); }
   .gname { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .cellbar { display: flex; align-items: center; gap: 8px; min-width: 96px; }
-  .cellbar .bar { flex: 1; min-width: 50px; }
+  .cellbar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .cellbar .bar { flex: 1; min-width: 24px; }
   .cellbar span { white-space: nowrap; font-size: 12px; min-width: 34px; text-align: right; }
-  svg.spark { display: block; width: 90px; height: 22px; }
+  svg.spark { display: block; width: 100%; max-width: 120px; height: 22px; }
   .temp.hot { color: var(--hot); font-weight: 600; }
   .users { display: flex; gap: 4px; overflow: hidden; }
   .chip { background: var(--chip); border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
@@ -159,6 +170,8 @@
   /* Keyed to the card's own width, so narrow cards in a multi-column grid drop the extras too. */
   @container (max-width: 600px) {
     .hide-sm { display: none; }
+    col.c-util { width: 27%; }
+    col.c-mem { width: 31%; }
   }
   /* In a narrow table the bars give way to their numbers, colored the same green, orange, or
      red, so the user chips keep room. */
@@ -166,6 +179,8 @@
     .cellbar { min-width: 0; }
     .cellbar .bar { display: none; }
     .cellbar span { color: var(--c); font-weight: 600; min-width: 0; text-align: left; }
+    col.c-util { width: 17%; }
+    col.c-mem { width: 26%; }
   }
 </style>
 </head>
@@ -285,8 +300,12 @@ function card(s) {
   const perColumn = Math.max(GPUS_PER_COLUMN, Math.ceil(s.gpus.length / span));
   const tables = Array.from({ length: span }, (_, i) => {
     const gpus = s.gpus.slice(i * perColumn, (i + 1) * perColumn);
-    const pad = `<tr class="pad"><td colspan="7"></td></tr>`.repeat(perColumn - gpus.length);
-    return `<div class="gpu-col"><table class="gpu-table"><thead><tr><th>GPU</th><th class="hide-sm">Model</th><th>Util</th>
+    // Blank rows keep a short server's card as tall as a four-GPU one. They mirror a real row's
+    // cells (hidden ones included), so the column widths stay the same as in other cards.
+    const pad = `<tr class="pad"><td></td><td class="hide-sm"></td><td></td><td class="hide-sm"></td><td></td><td></td><td></td></tr>`
+      .repeat(perColumn - gpus.length);
+    return `<div class="gpu-col"><table class="gpu-table"><colgroup><col class="c-idx"><col class="c-model hide-sm"><col class="c-util">
+      <col class="c-spark hide-sm"><col class="c-mem"><col class="c-temp"><col class="c-who"></colgroup><thead><tr><th>GPU</th><th class="hide-sm">Model</th><th>Util</th>
       <th class="hide-sm">Last 10 min</th><th>Memory</th><th>Temp</th><th>Users</th></tr></thead>
       <tbody>${gpus.map(row).join("")}${pad}</tbody></table></div>`;
   }).join("");
@@ -478,11 +497,11 @@ document.addEventListener("focusout", (e) => { if (e.target.closest("[data-tip]"
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(true); });
 document.addEventListener("scroll", () => hideTip(true), true);
 
-// Reorder by dragging a card's title row. A copy follows the pointer while the card's own
-// slot, drawn dashed, moves to where it will land: before or after the card under the
-// pointer, by which half the pointer is on. The slot itself never triggers a move, and a
-// move needs some fresh pointer travel, so the layout cannot flip back and forth. Near the
-// window's top or bottom edge the page scrolls. Escape cancels. The order is saved on release.
+// Reorder by dragging a card's title row. A copy follows the pointer and the card's own place
+// stays drawn dashed. The card whose center is nearest the copy's center is outlined; on
+// release the two cards trade places and no other card moves. If the copy is nearest its own
+// place, nothing changes. Near the window's top or bottom edge the page scrolls. Escape
+// cancels. The new order is saved on release.
 let dragAlias = null;
 const cardOf = (alias) => document.querySelector(`.board > .card[data-alias="${CSS.escape(alias)}"]`);
 const order = () => [...document.querySelectorAll(".board > .card[data-alias]")].map((c) => c.dataset.alias);
@@ -493,14 +512,14 @@ async function saveOrder(aliases) {
   lastJson = ""; refresh();
 }
 
-let drag = null;  // {card, ghost, startX, startY, dx, dy, before, lastMoveX, lastMoveY, scroll}
+let drag = null;  // {card, ghost, startX, startY, dx, dy, target, scroll}
 document.addEventListener("pointerdown", (e) => {
   const head = e.target.closest(".card-head");
   if (!head || e.button !== 0 || e.target.closest("button, .menu")) return;
   const card = head.closest(".card[data-alias]");
   const r = card.getBoundingClientRect();
   drag = { card, ghost: null, startX: e.clientX, startY: e.clientY, dx: e.clientX - r.left, dy: e.clientY - r.top,
-           before: order(), lastMoveX: e.clientX, lastMoveY: e.clientY, scroll: 0 };
+           target: null, scroll: 0 };
   try { head.setPointerCapture(e.pointerId); } catch { /* the document-level listeners still see the moves */ }
 });
 
@@ -523,46 +542,49 @@ document.addEventListener("pointermove", (e) => {
   drag.ghost.style.left = `${e.clientX - drag.dx}px`;
   drag.ghost.style.top = `${e.clientY - drag.dy}px`;
   drag.scroll = e.clientY < 70 ? -14 : e.clientY > innerHeight - 70 ? 14 : 0;
-  drag.x = e.clientX; drag.y = e.clientY;
-  placeSlot();
+  pickTarget();
 });
 
-function placeSlot() {
-  if (Math.hypot(drag.x - drag.lastMoveX, drag.y - drag.lastMoveY) < 12) return;
-  const over = [...document.querySelectorAll(".board > .card[data-alias]")].find((c) => {
-    if (c === drag.card) return false;
+// The card to trade places with: whichever card's center, the dragged card's own place
+// included, is nearest the center of the copy under the pointer.
+function pickTarget() {
+  const g = drag.ghost.getBoundingClientRect();
+  const gx = g.left + g.width / 2, gy = g.top + g.height / 2;
+  let nearest = null, best = Infinity;
+  for (const c of document.querySelectorAll(".board > .card[data-alias]")) {
     const r = c.getBoundingClientRect();
-    return drag.x >= r.left && drag.x <= r.right && drag.y >= r.top && drag.y <= r.bottom;
-  });
-  if (!over) return;
-  const r = over.getBoundingClientRect();
-  const after = drag.x > r.left + r.width / 2;
-  const target = after ? over.nextElementSibling : over;
-  if (target === drag.card || target === drag.card.nextElementSibling) return;  // already there
-  over.parentNode.insertBefore(drag.card, target);
-  drag.lastMoveX = drag.x; drag.lastMoveY = drag.y;
+    const d = Math.hypot(r.left + r.width / 2 - gx, r.top + r.height / 2 - gy);
+    if (d < best) { best = d; nearest = c; }
+  }
+  const target = nearest === drag.card ? null : nearest;
+  if (target === drag.target) return;
+  if (drag.target) drag.target.classList.remove("swap-target");
+  if (target) target.classList.add("swap-target");
+  drag.target = target;
 }
 
 setInterval(() => {  // keep scrolling while the pointer rests near an edge
-  if (drag && drag.ghost && drag.scroll) { scrollBy(0, drag.scroll); placeSlot(); }
+  if (drag && drag.ghost && drag.scroll) { scrollBy(0, drag.scroll); pickTarget(); }
 }, 16);
 
 function endDrag(cancel) {
   if (!drag) return;
-  const { card, ghost, before } = drag;
+  const { card, ghost, target } = drag;
   drag = null;
   dragAlias = null;
   if (!ghost) return;  // it was a click
   ghost.remove();
   card.classList.remove("slot");
+  if (target) target.classList.remove("swap-target");
   document.body.classList.remove("reordering");
-  if (cancel) {
-    const board = card.parentNode;
-    before.forEach((alias) => board.appendChild(cardOf(alias)));
-    return;
-  }
-  const now = order();
-  if (now.join("\n") !== before.join("\n")) saveOrder(now);
+  if (cancel || !target) return;
+  const now = order(), a = now.indexOf(card.dataset.alias), b = now.indexOf(target.dataset.alias);
+  [now[a], now[b]] = [now[b], now[a]];  // trade places; every other card stays put
+  const marker = document.createElement("div");
+  card.replaceWith(marker);
+  target.replaceWith(card);
+  marker.replaceWith(target);
+  saveOrder(now);
 }
 document.addEventListener("pointerup", () => endDrag(false));
 document.addEventListener("pointercancel", () => endDrag(true));
