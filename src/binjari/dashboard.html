@@ -63,6 +63,9 @@
   .board { --cols: 3; display: grid; gap: 18px; grid-auto-rows: 1fr;
            grid-template-columns: repeat(auto-fill, minmax(max(300px, calc((100% - (var(--cols) - 1) * 18px) / var(--cols))), 1fr)); }
   .gpu-cols { display: grid; gap: 24px; }
+  /* Each GPU table decides which columns fit by its own width, so a wide card's tables look
+     exactly like an ordinary card's, and nothing spills into the table beside it. */
+  .gpu-col { container-type: inline-size; min-width: 0; overflow: hidden; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
           padding: 16px 18px; min-width: 0; container-type: inline-size; }
   .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
@@ -155,6 +158,13 @@
   @container (max-width: 600px) {
     .hide-sm { display: none; }
   }
+  /* In a narrow table the bars give way to their numbers, colored the same green, orange, or
+     red, so the user chips keep room. */
+  @container (max-width: 460px) {
+    .cellbar { min-width: 0; }
+    .cellbar .bar { display: none; }
+    .cellbar span { color: var(--c); font-weight: 600; min-width: 0; text-align: left; }
+  }
 </style>
 </head>
 <body>
@@ -240,8 +250,6 @@ function metric(label, value, fraction, title = "") {
 function card(s) {
   const addr = `${esc(s.user)}@${esc(s.hostname)}${s.port !== 22 ? ":" + s.port : ""}`;
   const menu = `<div class="menu"><button title="More" data-menu>⋯</button><div class="menu-list">
-      <button data-action="move" data-dir="-1" data-alias="${esc(s.alias)}">Move left</button>
-      <button data-action="move" data-dir="1" data-alias="${esc(s.alias)}">Move right</button>
       <button data-action="password" data-alias="${esc(s.alias)}">Change password</button>
       <button class="danger" data-action="remove" data-alias="${esc(s.alias)}">Remove server</button></div></div>`;
   const head = `<div class="card-head" title="Drag to reorder"><span class="grip">⠿</span>
@@ -264,9 +272,9 @@ function card(s) {
     return `<tr class="${g.free ? "free" : ""}">
       <td><span class="idx">${g.index}</span></td>
       <td class="gname hide-sm">${esc(g.name)}</td>
-      <td><div class="cellbar">${bar(g.util_pct / 100, color(g.util_pct / 100))}<span>${g.util_pct}%</span></div></td>
+      <td><div class="cellbar" style="--c:${color(g.util_pct / 100)}">${bar(g.util_pct / 100, color(g.util_pct / 100))}<span>${g.util_pct}%</span></div></td>
       <td class="hide-sm">${spark(g.util_history)}</td>
-      <td><div class="cellbar">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1), color(g.mem_used_mib / Math.max(g.mem_total_mib, 1)))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
+      <td><div class="cellbar" style="--c:${color(g.mem_used_mib / Math.max(g.mem_total_mib, 1))}">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1), color(g.mem_used_mib / Math.max(g.mem_total_mib, 1)))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
       <td class="temp ${g.temp_c >= 80 ? "hot" : ""}">${g.temp_c}°</td>
       <td class="who">${users}</td></tr>`;
   };
@@ -276,9 +284,9 @@ function card(s) {
   const tables = Array.from({ length: span }, (_, i) => {
     const gpus = s.gpus.slice(i * perColumn, (i + 1) * perColumn);
     const pad = `<tr class="pad"><td colspan="7"></td></tr>`.repeat(perColumn - gpus.length);
-    return `<table class="gpu-table"><thead><tr><th>GPU</th><th class="hide-sm">Model</th><th>Util</th>
+    return `<div class="gpu-col"><table class="gpu-table"><thead><tr><th>GPU</th><th class="hide-sm">Model</th><th>Util</th>
       <th class="hide-sm">Last 10 min</th><th>Memory</th><th>Temp</th><th>Users</th></tr></thead>
-      <tbody>${gpus.map(row).join("")}${pad}</tbody></table>`;
+      <tbody>${gpus.map(row).join("")}${pad}</tbody></table></div>`;
   }).join("");
   return `<section class="card" data-alias="${esc(s.alias)}" style="grid-column: span ${span}">${head}${sys}
     <div class="gpu-cols" style="grid-template-columns: repeat(${span}, minmax(0, 1fr))">${tables}</div></section>`;
@@ -385,12 +393,7 @@ document.addEventListener("click", async (e) => {
   const action = e.target.closest("[data-action]");
   if (!action) return;
   const alias = action.dataset.alias;
-  if (action.dataset.action === "move") {
-    const now = order(), i = now.indexOf(alias), j = i + Number(action.dataset.dir);
-    if (i < 0 || j < 0 || j >= now.length) return;
-    [now[i], now[j]] = [now[j], now[i]];
-    await saveOrder(now);
-  } else if (action.dataset.action === "dismiss-update") {
+  if (action.dataset.action === "dismiss-update") {
     dismissedUpdate = action.dataset.version;
     lastJson = ""; refresh();
   } else if (action.dataset.action === "columns") {
