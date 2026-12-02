@@ -1,0 +1,17 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "artwork.png",
+          "name": "artwork"
+        }
+      ]
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

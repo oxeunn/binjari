@@ -1,0 +1,156 @@
+<p align="center">
+  <img src="docs/icon.png" alt="" width="128" height="128">
+</p>
+
+<h1 align="center">Binjari</h1>
+
+<p align="center">
+  <b>See every GPU on your lab's servers at a glance: which ones are free, and who is running what.</b><br>
+  A desktop app for macOS and Windows. Nothing to install on the servers.
+</p>
+
+<p align="center">
+  <a href="https://github.com/oxeunn/binjari/releases/latest/download/Binjari.dmg"><img alt="Download for macOS" src="https://img.shields.io/badge/Download-macOS-2EA44F?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://github.com/oxeunn/binjari/releases/latest/download/Binjari-Setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/oxeunn/binjari/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/oxeunn/binjari?label=release"></a>
+  <a href="https://github.com/oxeunn/binjari/actions/workflows/build.yml"><img alt="Build" src="https://github.com/oxeunn/binjari/actions/workflows/build.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.png" alt="Binjari showing three servers with their GPUs, users, and running commands">
+</p>
+
+*Binjari* (빈자리) is Korean for "an empty seat". It is for the moment before you launch a job, when you need to know whose run is on which GPU and where there is room for yours.
+
+## Features
+
+- **One window for all your servers.** A card per server with CPU load, RAM, disk, and every GPU's utilization, memory, temperature, and the last ten minutes of activity. Cards flow into more columns as the window grows.
+- **Who is running what.** Each busy GPU lists its users and the command each one runs, such as `alice 66G  python -u -m train --config ~/configs/h64.yaml`. Data-loader workers fold into one line, and hovering shows the full command.
+- **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`, and the header counts them.
+- **Manage servers in the app.** Add, remove, and change passwords from the window. Servers that accept your SSH key need no password.
+- **Agentless.** Binjari connects over SSH and runs `nvidia-smi` and `ps` every 10 seconds. Nothing is installed or left running on the servers.
+
+## Install
+
+Download from the [latest release](https://github.com/oxeunn/binjari/releases/latest). The app carries everything it needs, so there is nothing else to install.
+
+### macOS
+
+1. Open `Binjari.dmg` and drag **Binjari** into **Applications**.
+2. The first time you open it, macOS may say it cannot verify the developer. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway**. Binjari is signed ad hoc but not notarized by Apple, so macOS asks once.
+
+Requires an Apple silicon Mac (M1 or later) running macOS 11 or later.
+
+### Windows
+
+1. Run `Binjari-Setup.exe`. It installs for your account only, with no administrator rights, and adds **Binjari** to the Start menu.
+2. If Windows SmartScreen says it protected your PC, click **More info → Run anyway**. The installer is not code-signed, so Windows warns once.
+
+Requires 64-bit Windows 10 or 11. The window is drawn by Microsoft Edge WebView2, which comes with Windows.
+
+To uninstall, use **Settings → Apps**. Your server list and passwords are kept.
+
+### Verify the download
+
+Each file in a release has a matching `.sha256`.
+
+```sh
+shasum -a 256 Binjari.dmg                       # macOS
+certutil -hashfile Binjari-Setup.exe SHA256      # Windows
+```
+
+## Getting started
+
+1. Open Binjari and click **+ Add server**.
+2. Enter a short name (`lab-a100`), the host name or IP address, your user name, and the port if it is not 22.
+3. Enter the password, or leave it empty if the server accepts your SSH key.
+
+The card fills in within a few seconds. To change a password or remove a server, use the **⋯** menu on its card.
+
+## Where your data lives
+
+| What | Where |
+| --- | --- |
+| Server list | macOS: `~/Library/Application Support/Binjari/ssh_config`<br>Windows: `%APPDATA%\Binjari\ssh_config` |
+| Passwords | macOS Keychain or Windows Credential Manager, under the service name `Binjari`, one entry per server |
+| Logs | `logs/binjari.log` next to the server list |
+
+The server list uses the OpenSSH config format, so you can edit it by hand. To reach the same servers with `ssh <name>` from a terminal, add this line to the top of `~/.ssh/config` on macOS:
+
+```sshconfig
+Include "~/Library/Application Support/Binjari/ssh_config"
+```
+
+## Gentle on your servers
+
+- **One connection per server.** Each SSH connection stays open and is reused for every refresh.
+- **No failed logins.** When a password is stored, Binjari logs in with the password only, so no rejected key attempts land in the server's auth log.
+- **Backs off when a server is down.** A server that fails is retried after 1, 2, 4, and up to 15 minutes, so a wrong password cannot trip fail2ban. Changing its password retries at once.
+
+## Security
+
+- The window talks to a local web server on `127.0.0.1` with a random port. Other machines on your network cannot reach it.
+- Adding, removing, and changing passwords require a token that is created fresh each time the app starts.
+- Command lines are shown in full. That is the same information `ps` shows any user on the server, but if someone passes a secret on the command line, Binjari shows it too.
+
+## Troubleshooting
+
+- **A server shows "Unreachable".** Check that `ssh user@host` works from a terminal on the same computer.
+- **Something else is wrong.** Read the log (see [Where your data lives](#where-your-data-lives)). To log every request too, start Binjari with the environment variable `BINJARI_DEBUG=1`.
+
+Bugs and ideas are welcome in [Issues](https://github.com/oxeunn/binjari/issues).
+
+## Build from source
+
+You need [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv run binjari                  # open the app window
+uv run binjari --no-window      # serve on a free port and print the URL
+uv run binjari --status         # print one status snapshot as JSON
+uv run scripts/demo.py          # the dashboard with made-up servers, for UI work
+uv run --group dev pytest       # tests
+```
+
+To build the installers:
+
+| Platform | Command | Output |
+| --- | --- | --- |
+| macOS | `packaging/macos/build_app.sh` | `dist/Binjari.dmg` |
+| Windows | `uv run --group build pyinstaller --noconfirm packaging/binjari.spec`<br>then `iscc /DAppVersion=1.0.0 packaging\windows\binjari.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php) | `dist\Binjari-Setup.exe` |
+
+### Releasing
+
+GitHub Actions tests every push and builds both installers. To publish a release, set `__version__` in `src/binjari/__init__.py`, then push a matching tag:
+
+```sh
+git tag v1.0.0 && git push origin v1.0.0
+```
+
+The workflow builds and smoke-tests the DMG and the Windows installer, installs the latter silently and starts it, then attaches both, with their checksums, to a new release.
+
+### Project layout
+
+```
+src/binjari/
+  app.py            window, local web server, and the 10-second poller (entry point)
+  probe.py          collects nvidia-smi, ps, and system figures over SSH
+  inventory.py      the server list and the passwords in the system keychain
+  dashboard.html    the page
+packaging/
+  binjari.spec      PyInstaller: bundles Python and the libraries into the app
+  macos/            build_app.sh (sign, DMG), dmg_settings.py, icons
+  windows/          binjari.iss (Inno Setup installer), icon
+  make_icon.py      draws every icon
+scripts/demo.py     serves the dashboard with sample data
+tests/
+.github/workflows/build.yml
+```
+
+## License
+
+[MIT](LICENSE)

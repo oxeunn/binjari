@@ -1,0 +1,93 @@
+# Tests, then builds the installers on macOS and Windows. A tag like v1.2.0 also publishes
+# them as a GitHub Release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --group dev pytest -q
+
+  macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build Binjari.app and Binjari.dmg
+        run: packaging/macos/build_app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/Binjari.dmg
+            dist/Binjari.dmg.sha256
+          if-no-files-found: error
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Build the app folder
+        run: uv run --group build pyinstaller --noconfirm --clean --distpath dist --workpath build packaging/binjari.spec
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Binjari\Binjari.exe -ArgumentList "--check" -Wait -PassThru
+          Get-Content "$env:APPDATA\Binjari\logs\binjari.log" -Tail 5
+          if ($p.ExitCode -ne 0) { throw "Binjari --check failed with exit code $($p.ExitCode)" }
+      - name: Build Binjari-Setup.exe
+        shell: pwsh
+        run: |
+          $version = (uv run --no-sync python -c "import sys; sys.path.insert(0, 'src'); from binjari import __version__; print(__version__)").Trim()
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DAppVersion=$version" packaging\windows\binjari.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          $hash = (Get-FileHash dist\Binjari-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  Binjari-Setup.exe" | Out-File -Encoding ascii dist\Binjari-Setup.exe.sha256
+      - name: Install silently and run the installed copy
+        shell: pwsh
+        run: |
+          Start-Process -FilePath dist\Binjari-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Binjari\Binjari.exe"
+          if (-not (Test-Path $exe)) { throw "not installed at $exe" }
+          $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installed Binjari --check failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/Binjari-Setup.exe
+            dist/Binjari-Setup.exe.sha256
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Binjari ${GITHUB_REF_NAME#v}" --generate-notes

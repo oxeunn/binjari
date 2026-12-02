@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "binjari"
+dynamic = ["version"]
+description = "A dashboard for shared GPU servers: which GPUs are free, and who is running what."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "paramiko>=3.4",
+    "keyring>=25",
+    "pywebview>=5",
+]
+
+[project.scripts]
+binjari = "binjari.app:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+build = ["pyinstaller>=6.10", "dmgbuild>=1.6; sys_platform == 'darwin'"]
+
+[tool.setuptools.dynamic]
+version = { attr = "binjari.__version__" }
+
+[tool.setuptools.package-data]
+binjari = ["dashboard.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

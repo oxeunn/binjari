@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Binjari</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+    --track: #e9ecf1; --ok: #1f9d55; --warn: #d97706; --hot: #dc2626; --accent: #3b5bdb;
+    --free-bg: #e7f6ee; --chip: #eef1f6; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1218; --card: #171b23; --text: #e6e9ef; --muted: #8b93a5; --line: #262c38;
+      --track: #252b36; --ok: #34c77b; --warn: #f0a33a; --hot: #f05252; --accent: #7c93ff;
+      --free-bg: #12301f; --chip: #222835; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line);
+           padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+  h1 { font-size: 18px; margin: 0; }
+  .summary { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill { background: var(--chip); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
+  .pill b { font-variant-numeric: tabular-nums; }
+  .pill.free b { color: var(--ok); }
+  .spacer { flex: 1; }
+  .updated { color: var(--muted); font-size: 13px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
+  .dot.stale { background: var(--warn); } .dot.down { background: var(--hot); }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--hot); }
+  button:hover { filter: brightness(.97); }
+  main { padding: 20px 24px 40px; display: grid; gap: 18px;
+         grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
+          padding: 16px 18px; min-width: 0; container-type: inline-size; }
+  .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+  .alias { font-size: 16px; font-weight: 650; }
+  .addr { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-head .spacer { flex: 1; }
+  .menu { position: relative; }
+  .menu > button { padding: 2px 8px; border-color: transparent; color: var(--muted); }
+  .menu-list { display: none; position: absolute; right: 0; top: 28px; background: var(--card); border: 1px solid var(--line);
+               border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); z-index: 3; min-width: 160px; overflow: hidden; }
+  .menu.open .menu-list { display: block; }
+  .menu-list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 8px 12px; }
+  .sys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
+  .metric .label { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 4px;
+                   white-space: nowrap; }
+  .metric .label b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 3px; transition: width .4s; }
+  .gpu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .gpu-table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 0 8px 6px 0; }
+  .gpu-table td { border-top: 1px solid var(--line); padding: 8px 8px 8px 0; vertical-align: middle; }
+  .idx { display: inline-flex; justify-content: center; align-items: center; width: 26px; height: 22px; border-radius: 6px;
+         background: var(--chip); font-weight: 600; font-size: 12px; }
+  tr.free .idx { background: var(--free-bg); color: var(--ok); }
+  .gname { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .cellbar { display: flex; align-items: center; gap: 8px; min-width: 96px; }
+  .cellbar .bar { flex: 1; min-width: 50px; }
+  .cellbar span { white-space: nowrap; font-size: 12px; min-width: 34px; text-align: right; }
+  svg.spark { display: block; width: 90px; height: 22px; }
+  .temp.hot { color: var(--hot); font-weight: 600; }
+  .users { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { background: var(--chip); border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
+  .chip small { color: var(--muted); }
+  .gpu-table tr.procrow td { border-top: 0; padding: 0 0 8px; }
+  .gpu-table tr.procrow td + td { max-width: 0; }  /* long commands take the spanned width, never widen it */
+  .procs { margin: 0; padding: 0; list-style: none; font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+           color: var(--muted); display: grid; }
+  .procs li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .procs b { color: var(--text); font-weight: 500; }
+  .procs small { display: inline-block; min-width: 4.5em; }
+  .free-tag { color: var(--ok); font-weight: 600; font-size: 12px; }
+  .error { color: var(--hot); background: color-mix(in srgb, var(--hot) 10%, transparent); border-radius: 8px; padding: 10px 12px;
+           font-size: 13px; word-break: break-word; }
+  .error.unreachable { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+  .error.unreachable button { flex: none; padding: 4px 10px; font-size: 13px; }
+  .banner { grid-column: 1 / -1; }
+  .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 60px 0; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 20px 22px;
+           width: min(420px, calc(100vw - 32px)); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog h2 { margin: 0 0 14px; font-size: 16px; }
+  dialog label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  dialog input { width: 100%; font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+                 background: var(--bg); color: var(--text); }
+  .row2 { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .form-error { color: var(--hot); font-size: 13px; margin-top: 10px; min-height: 1em; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  @media (max-width: 560px) {
+    header, main { padding-left: 16px; padding-right: 16px; }
+  }
+  /* Keyed to the card's own width, so narrow cards in a multi-column grid drop the extras too. */
+  @container (max-width: 600px) {
+    .hide-sm { display: none; }
+  }
+  @container (max-width: 400px) {
+    .sys { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1 title="Binjari __VERSION__">Binjari</h1>
+  <div class="summary" id="summary"></div>
+  <div class="spacer"></div>
+  <span class="updated" id="updated">connecting…</span>
+  <button class="primary" id="add-btn">+ Add server</button>
+</header>
+<main id="grid"><div class="empty">Collecting status… the first poll takes a few seconds.</div></main>
+
+<dialog id="add-dialog">
+  <form id="add-form" method="dialog">
+    <h2>Add server</h2>
+    <label for="f-alias">Alias</label>
+    <input id="f-alias" name="alias" placeholder="lab2" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]*">
+    <div class="row2">
+      <div><label for="f-host">Hostname or IP</label><input id="f-host" name="hostname" placeholder="192.0.2.10" required></div>
+      <div><label for="f-port">Port</label><input id="f-port" name="port" type="number" value="22" min="1" max="65535"></div>
+    </div>
+    <label for="f-user">User</label>
+    <input id="f-user" name="user" placeholder="alice" required>
+    <label for="f-pass">Password</label>
+    <input id="f-pass" name="password" type="password" autocomplete="new-password">
+    <div class="hint">Stored encrypted in config/secrets.enc.yaml. Leave empty if the server uses an SSH key.</div>
+    <div class="form-error" id="add-error"></div>
+    <div class="actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="pass-dialog">
+  <form id="pass-form" method="dialog">
+    <h2>Change password for <span id="pass-alias"></span></h2>
+    <label for="p-pass">New password</label>
+    <input id="p-pass" name="password" type="password" autocomplete="new-password" required>
+    <div class="form-error" id="pass-error"></div>
+    <div class="actions">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const TOKEN = "__TOKEN__";
+const CLIENT_REFRESH_MS = 3000;
+const $ = (id) => document.getElementById(id);
+let lastJson = "";
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const gb = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1);
+const size = (kib) => kib >= 1024 ** 3 ? `${(kib / 1024 ** 3).toFixed(1)} TB` : `${(kib / 1024 ** 2).toFixed(0)} GB`;
+const color = (f) => f < 0.5 ? "var(--ok)" : f < 0.85 ? "var(--warn)" : "var(--hot)";
+const bar = (f) => { const c = Math.min(Math.max(f, 0), 1); return `<div class="bar"><i style="width:${(c * 100).toFixed(1)}%;background:${color(c)}"></i></div>`; };
+
+function spark(values) {
+  if (!values || values.length < 2) return `<svg class="spark"></svg>`;
+  const w = 90, h = 22, n = values.length;
+  const pts = values.map((v, i) => `${(i / (n - 1) * w).toFixed(1)},${(h - 1 - (v / 100) * (h - 2)).toFixed(1)}`).join(" ");
+  const last = values[n - 1] / 100;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><title>GPU utilization, last ${n} samples</title>
+    <polyline points="0,${h} ${pts} ${w},${h}" fill="${color(last)}" fill-opacity=".15" stroke="none"/>
+    <polyline points="${pts}" fill="none" stroke="${color(last)}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function metric(label, value, fraction) {
+  return `<div class="metric"><div class="label">${label}<b>${value}</b></div>${bar(fraction)}</div>`;
+}
+
+function card(s) {
+  const addr = `${esc(s.user)}@${esc(s.hostname)}${s.port !== 22 ? ":" + s.port : ""}`;
+  const menu = `<div class="menu"><button title="More" data-menu>⋯</button><div class="menu-list">
+      <button data-action="password" data-alias="${esc(s.alias)}">Change password</button>
+      <button class="danger" data-action="remove" data-alias="${esc(s.alias)}">Remove server</button></div></div>`;
+  const head = `<div class="card-head"><span class="dot ${s.error ? "down" : ""}"></span><span class="alias">${esc(s.alias)}</span>
+      <span class="addr">${addr}</span><span class="spacer"></span>${menu}</div>`;
+  if (s.error) return `<section class="card">${head}<div class="error unreachable"><span>Unreachable: ${esc(s.error)}</span>
+      <button data-action="retry" data-alias="${esc(s.alias)}">Retry now</button></div></section>`;
+
+  const memUsed = s.mem_total_mib - s.mem_avail_mib, diskUsed = s.disk_total_kib - s.disk_free_kib;
+  const sys = `<div class="sys">
+      ${metric("CPU load", `${s.load1.toFixed(0)} / ${s.cores}`, s.load1 / Math.max(s.cores, 1))}
+      ${metric("RAM", `${gb(memUsed)} / ${gb(s.mem_total_mib)} GB`, memUsed / Math.max(s.mem_total_mib, 1))}
+      ${metric("Disk", `${size(s.disk_free_kib)} free / ${size(s.disk_total_kib)}`, diskUsed / Math.max(s.disk_total_kib, 1))}</div>`;
+  if (!s.gpus.length) return `<section class="card">${head}${sys}<div class="hint">No NVIDIA GPU found.</div></section>`;
+
+  const rows = s.gpus.map((g) => {
+    const users = g.free ? `<span class="free-tag">free</span>`
+      : `<div class="users">${g.users.map((u) => `<span class="chip">${esc(u.user)} <small>${gb(u.mem_mib)}G${u.processes.length > 1 ? " ×" + u.processes.length : ""}</small></span>`).join("") || `<span class="chip">in use</span>`}</div>`;
+    return `<tr class="${g.free ? "free" : ""}">
+      <td><span class="idx">${g.index}</span></td>
+      <td class="gname hide-sm">${esc(g.name)}</td>
+      <td><div class="cellbar">${bar(g.util_pct / 100)}<span>${g.util_pct}%</span></div></td>
+      <td class="hide-sm">${spark(g.util_history)}</td>
+      <td><div class="cellbar">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
+      <td class="temp ${g.temp_c >= 80 ? "hot" : ""}">${g.temp_c}°</td>
+      <td>${users}</td></tr>${procs(g)}`;
+  }).join("");
+  return `<section class="card">${head}${sys}<table class="gpu-table"><thead><tr>
+      <th>GPU</th><th class="hide-sm">Model</th><th>Util</th><th class="hide-sm">Last 10 min</th><th>Memory</th><th>Temp</th><th>Users</th>
+    </tr></thead><tbody>${rows}</tbody></table></section>`;
+}
+
+// What each user runs, one line per distinct command (multi-GPU jobs repeat the same one).
+function procs(g) {
+  const lines = g.users.flatMap((u) => {
+    const byCommand = new Map();
+    for (const p of u.processes) {
+      const key = p.command || `pid ${p.pid}`;
+      const seen = byCommand.get(key) || { mem: 0, n: 0 };
+      byCommand.set(key, { mem: seen.mem + p.mem_mib, n: seen.n + 1 });
+    }
+    return [...byCommand].map(([cmd, { mem, n }]) =>
+      `<li title="${esc(u.user)}: ${esc(cmd)}"><b>${esc(u.user)}</b> <small>${gb(mem)}G${n > 1 ? " ×" + n : ""}</small> ${esc(cmd)}</li>`);
+  });
+  // A full-width row under the GPU row, so long commands cannot widen the table.
+  return lines.length ? `<tr class="procrow"><td></td><td colspan="6"><ul class="procs">${lines.join("")}</ul></td></tr>` : "";
+}
+
+function render(data) {
+  const servers = data.servers || [];
+  const gpus = servers.flatMap((s) => s.gpus);
+  const free = gpus.filter((g) => g.free).length;
+  const online = servers.filter((s) => !s.error).length;
+  $("summary").innerHTML = `<span class="pill"><b>${online}/${servers.length}</b> online</span>
+    <span class="pill"><b>${gpus.length}</b> GPUs</span><span class="pill free"><b>${free}</b> free</span>`;
+  const banner = data.error ? `<div class="error banner">${esc(data.error)}</div>` : "";
+  $("grid").innerHTML = banner + (servers.length ? servers.map(card).join("")
+    : `<div class="empty">${data.updated ? "No servers yet. Click “+ Add server”." : "Collecting status…"}</div>`);
+}
+
+async function refresh() {
+  try {
+    const resp = await fetch("/api/status", { cache: "no-store" });
+    const data = await resp.json();
+    const json = JSON.stringify(data);
+    if (json !== lastJson && !document.querySelector(".menu.open")) { lastJson = json; render(data); }
+    const age = data.updated ? (Date.now() - new Date(data.updated)) / 1000 : Infinity;
+    const stale = age > (data.interval_s || 10) * 3;
+    $("updated").innerHTML = data.updated
+      ? `<span class="dot ${stale ? "stale" : ""}"></span>updated ${new Date(data.updated).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })}`
+      : "first poll in progress…";
+  } catch {
+    $("updated").innerHTML = `<span class="dot down"></span>dashboard stopped (close and open Binjari again)`;
+  }
+}
+
+async function api(method, path, body) {
+  const resp = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-Token": TOKEN },
+                                   body: body ? JSON.stringify(body) : undefined });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || resp.statusText);
+  return data;
+}
+
+function wireDialog(dialog, form, errorEl, submit) {
+  dialog.querySelector("[data-close]").onclick = () => dialog.close();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    errorEl.textContent = "";
+    const btn = form.querySelector("[type=submit]");
+    btn.disabled = true;
+    try { await submit(Object.fromEntries(new FormData(form))); dialog.close(); form.reset(); setTimeout(refresh, 1500); }
+    catch (err) { errorEl.textContent = err.message; }
+    finally { btn.disabled = false; }
+  };
+}
+
+wireDialog($("add-dialog"), $("add-form"), $("add-error"), (v) => api("POST", "/api/servers", { ...v, port: Number(v.port || 22) }));
+let passAlias = "";
+wireDialog($("pass-dialog"), $("pass-form"), $("pass-error"),
+           (v) => api("POST", `/api/servers/${encodeURIComponent(passAlias)}/password`, v));
+$("add-btn").onclick = () => { $("add-error").textContent = ""; $("add-dialog").showModal(); $("f-alias").focus(); };
+
+document.addEventListener("click", async (e) => {
+  const menuBtn = e.target.closest("[data-menu]");
+  document.querySelectorAll(".menu.open").forEach((m) => { if (!menuBtn || m !== menuBtn.parentElement) m.classList.remove("open"); });
+  if (menuBtn) { menuBtn.parentElement.classList.toggle("open"); return; }
+  const action = e.target.closest("[data-action]");
+  if (!action) return;
+  const alias = action.dataset.alias;
+  if (action.dataset.action === "retry") {
+    action.disabled = true; action.textContent = "Retrying…";
+    try { await api("POST", `/api/servers/${encodeURIComponent(alias)}/retry`); setTimeout(refresh, 1500); }
+    catch (err) { alert(err.message); action.disabled = false; action.textContent = "Retry now"; }
+  } else if (action.dataset.action === "password") {
+    passAlias = alias; $("pass-alias").textContent = alias; $("pass-error").textContent = "";
+    $("pass-dialog").showModal(); $("p-pass").focus();
+  } else if (action.dataset.action === "remove" && confirm(`Remove ${alias}? Its Host entry and stored password are deleted.`)) {
+    try { await api("DELETE", `/api/servers/${encodeURIComponent(alias)}`); lastJson = ""; setTimeout(refresh, 1500); }
+    catch (err) { alert(err.message); }
+  }
+});
+
+refresh();
+setInterval(refresh, CLIENT_REFRESH_MS);
+</script>
+</body>
+</html>

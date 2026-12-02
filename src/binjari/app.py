@@ -1,0 +1,266 @@
+"""Binjari: every server's GPUs (who runs what), CPU, RAM, and disk, in one window.
+
+    binjari               open the app window
+    binjari --no-window   serve on a free port, print the URL, run until Ctrl+C
+    binjari --status      print one status snapshot as JSON and exit
+    binjari --check       start, fetch the page and the status once, and exit (packaging smoke test)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import secrets
+import sys
+import threading
+import urllib.request
+from dataclasses import asdict
+from datetime import datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from urllib.parse import unquote
+
+from binjari import __version__
+from binjari.inventory import (InventoryError, add_server, data_dir, ensure_config, load_passwords, load_servers,
+                               remove_server, set_password)
+from binjari.probe import Prober, Status
+
+HOST = "127.0.0.1"
+POLL_INTERVAL_S = 10
+PAGE = Path(__file__).with_name("dashboard.html")
+
+logger = logging.getLogger("binjari")
+logging.getLogger("paramiko").setLevel(logging.WARNING)
+
+
+class Monitor:
+    """Polls every server on a background thread and keeps the latest snapshot."""
+
+    def __init__(self) -> None:
+        self._prober = Prober()
+        self._wake = threading.Event()
+        self._lock = threading.Lock()
+        self._snapshot: dict = {"updated": None, "error": None, "servers": []}
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return self._snapshot
+
+    def refresh_soon(self) -> None:
+        self._wake.set()
+
+    def retry_now(self, alias: str) -> None:
+        self._prober.retry_now(alias)
+        self.refresh_soon()
+
+    def drop(self, alias: str) -> None:
+        with self._lock:
+            self._snapshot = {**self._snapshot,
+                              "servers": [s for s in self._snapshot["servers"] if s["alias"] != alias]}
+        self.refresh_soon()
+
+    def poll_once(self) -> dict:
+        error = None
+        try:
+            ensure_config()
+            servers = load_servers()
+            passwords = load_passwords([s.alias for s in servers])
+        except (InventoryError, OSError) as exc:
+            servers, passwords, error = load_servers(), {}, str(exc)
+        statuses: list[Status] = self._prober.poll(servers, passwords)
+        snapshot = {
+            "updated": datetime.now().isoformat(timespec="seconds"),
+            "interval_s": POLL_INTERVAL_S,
+            "error": error,
+            "servers": [asdict(st) for st in statuses],
+        }
+        with self._lock:
+            self._snapshot = snapshot
+        return snapshot
+
+    def run_forever(self) -> None:
+        while True:
+            try:
+                self.poll_once()
+            except Exception:  # keep the dashboard alive; the next poll may succeed
+                logger.exception("poll failed")
+            self._wake.wait(POLL_INTERVAL_S)
+            self._wake.clear()
+
+
+def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
+    page = PAGE.read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", __version__)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args) -> None:
+            logger.debug(fmt, *args)
+
+        def _send(self, status: int, body: bytes, content_type: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status: int, data: object) -> None:
+            self._send(status, json.dumps(data).encode(), "application/json")
+
+        def _authorized(self) -> bool:
+            if self.headers.get("X-Token") == token:
+                return True
+            self._json(HTTPStatus.FORBIDDEN, {"error": "bad token; reload the page"})
+            return False
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(length) or b"{}")
+
+        def do_GET(self) -> None:
+            if self.path == "/":
+                self._send(HTTPStatus.OK, page.encode(), "text/html; charset=utf-8")
+            elif self.path == "/api/status":
+                self._json(HTTPStatus.OK, monitor.snapshot())
+            elif self.path == "/api/ping":
+                self._json(HTTPStatus.OK, {"app": "binjari"})
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def do_POST(self) -> None:
+            if not self._authorized():
+                return
+            try:
+                if self.path == "/api/servers":
+                    body = self._body()
+                    add_server(str(body.get("alias", "")).strip(), str(body.get("hostname", "")).strip(),
+                               str(body.get("user", "")).strip(), int(body.get("port") or 22),
+                               str(body.get("password", "")))
+                elif self.path.startswith("/api/servers/") and self.path.endswith("/retry"):
+                    monitor.retry_now(unquote(self.path.removeprefix("/api/servers/").removesuffix("/retry")))
+                    self._json(HTTPStatus.OK, {"ok": True})
+                    return
+                elif self.path.startswith("/api/servers/") and self.path.endswith("/password"):
+                    alias = unquote(self.path.removeprefix("/api/servers/").removesuffix("/password"))
+                    if alias not in {s.alias for s in load_servers()}:
+                        raise InventoryError(f"{alias} does not exist")
+                    set_password(alias, str(self._body().get("password", "")))
+                else:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                    return
+            except (InventoryError, ValueError) as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            monitor.refresh_soon()
+            self._json(HTTPStatus.OK, {"ok": True})
+
+        def do_DELETE(self) -> None:
+            if not self._authorized():
+                return
+            if not self.path.startswith("/api/servers/"):
+                self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+                return
+            alias = unquote(self.path.removeprefix("/api/servers/"))
+            try:
+                remove_server(alias)
+            except InventoryError as exc:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            monitor.drop(alias)
+            self._json(HTTPStatus.OK, {"ok": True})
+
+    return Handler
+
+
+def start_server() -> tuple[ThreadingHTTPServer, str]:
+    """Serve the dashboard on a free port in background threads; return the server and its URL."""
+    monitor = Monitor()
+    threading.Thread(target=monitor.run_forever, daemon=True).start()
+    server = ThreadingHTTPServer((HOST, 0), make_handler(monitor, secrets.token_urlsafe(24)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://{HOST}:{server.server_address[1]}/"
+    logger.info("binjari %s serving on %s, data in %s", __version__, url, data_dir())
+    return server, url
+
+
+def open_window(url: str) -> None:
+    import webview  # imported here so --status and --check work without a GUI toolkit
+
+    webview.create_window("Binjari", url, width=1180, height=820, min_size=(520, 400), text_select=True)
+    webview.start(_use_bundle_icon if sys.platform == "darwin" else None)
+
+
+def _use_bundle_icon() -> None:
+    """Show the full-size icon in the Dock; macOS 26+ frames a plain .icns otherwise."""
+    try:
+        from AppKit import NSApplication, NSImage
+        from PyObjCTools import AppHelper
+
+        icon = Path(sys.executable).resolve().parent.parent / "Resources" / "AppIcon.icns"
+        if icon.exists():
+            image = NSImage.alloc().initWithContentsOfFile_(str(icon))
+            AppHelper.callAfter(NSApplication.sharedApplication().setApplicationIconImage_, image)
+    except Exception:  # cosmetic only
+        logger.debug("could not set the Dock icon", exc_info=True)
+
+
+def check() -> int:
+    """Smoke test for packaged builds: the page and the status endpoint answer."""
+    import webview  # noqa: F401  # the window toolkit must be bundled too
+
+    server, url = start_server()
+    with urllib.request.urlopen(url, timeout=10) as resp:
+        page = resp.read().decode()
+    with urllib.request.urlopen(url + "api/status", timeout=10) as resp:
+        json.load(resp)
+    server.shutdown()
+    ok = "<title>Binjari</title>" in page and "__TOKEN__" not in page
+    print(f"binjari {__version__} check {'ok' if ok else 'FAILED'}: {url}", flush=True)
+    return 0 if ok else 1
+
+
+def setup_logging() -> None:
+    log_dir = data_dir() / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    handlers: list[logging.Handler] = [RotatingFileHandler(log_dir / "binjari.log", maxBytes=1_000_000,
+                                                           backupCount=2, encoding="utf-8")]
+    if sys.stderr is not None:  # None in a windowed build
+        handlers.append(logging.StreamHandler())
+    level = logging.DEBUG if os.environ.get("BINJARI_DEBUG") else logging.INFO  # DEBUG also logs each request
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s %(message)s", handlers=handlers)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="binjari", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--version", action="version", version=__version__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--no-window", action="store_true", help="serve and print the URL instead of opening a window")
+    mode.add_argument("--status", action="store_true", help="print one snapshot as JSON and exit")
+    mode.add_argument("--check", action="store_true", help="smoke test: serve, fetch once, exit")
+    # macOS passes -psn_... to apps opened from Finder on older versions; ignore what we do not know.
+    args, _ = parser.parse_known_args(argv)
+    setup_logging()
+    if args.status:
+        print(json.dumps(Monitor().poll_once(), indent=2))
+        return 0
+    if args.check:
+        return check()
+    server, url = start_server()
+    try:
+        if args.no_window:
+            print(url, flush=True)
+            threading.Event().wait()
+        else:
+            open_window(url)
+    except KeyboardInterrupt:
+        pass
+    except Exception:
+        logger.exception("the window failed")
+        raise
+    finally:
+        server.shutdown()
+    return 0
