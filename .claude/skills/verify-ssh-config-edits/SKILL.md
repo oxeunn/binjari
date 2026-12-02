@@ -34,22 +34,24 @@ Read every result with the pstack `/statechart` skill: it turns each invariant v
 
 | Config | Meaning | Result |
 | --- | --- | --- |
-| `current.cfg` | the code: `LOCKED = FALSE`, `ATOMIC_WRITE = FALSE` | all four invariants violated (findings below) |
-| `lock-only.cfg` | one lock around each edit, `write_text` kept | `PollSeesEveryServer` violated, the rest pass |
-| `atomic-only.cfg` | write a temp file then `os.replace`, no lock | `NoDuplicate`, `NoLostServer`, `NoResurrectedServer` violated |
-| `fixed.cfg` | both | no error (528 distinct states) |
+| `current.cfg` | the code since 1.1.3: `inventory._edit_lock` around each edit and `inventory._write_atomic` (temporary file + `os.replace`) for every write | no error |
+| `before-fix.cfg` | the code before 1.1.3: no lock, `write_text` / `open("a")` | all four invariants violated (below) |
+| `lock-only.cfg` | the lock without the atomic replace | `PollSeesEveryServer` violated |
+| `atomic-only.cfg` | the atomic replace without the lock | `NoDuplicate`, `NoLostServer`, `NoResurrectedServer` violated |
 
-Findings in the current code, as TLC's shortest traces in the code's terms:
+`before-fix.cfg` is the check's proof that it bites; if it ever passes, the model has lost its teeth. Its shortest traces, in the code's terms:
 
-1. **Duplicate.** Two `add_server("c")` calls both run `load_servers()` and see no `c`; both `open("a")` and append, so `c` is listed twice.
+1. **Duplicate.** Two `add_server("c")` calls both run `load_servers()` and see no `c`; both append, so `c` is listed twice.
 2. **Lost add.** `reorder_servers` reads `a, b`; `add_server("c")` appends `c`; `reorder_servers` empties the file and writes `b, a`. `c` is gone though its add returned OK.
 3. **Resurrected removal.** `remove_server("a")` and `reorder_servers` both read `a, b`; the remove writes `b`; the reorder then writes `b, a`. `a` is back.
-4. **Poll reads an empty file.** `reorder_servers` calls `write_text`, which empties the file; the poll thread's `load_servers()` reads it in that instant and sees no servers, so `Prober._forget` drops every server's backoff and connection.
+4. **Poll reads an empty file.** `write_text` empties the file before writing; the poll thread's `load_servers()` reads it in that instant, sees no servers, and `Prober._forget` drops every server's backoff and connection.
+
+`tests/test_concurrent_edits.py` exercises the real code with threads: it passes on the fixed code and fails on the pre-1.1.3 `inventory.py` (the poll reads empty lists).
 
 ## When the covered code changes
 
 1. Check whether the change touches the steps in the table below; if not, the model still holds.
-2. If it implements the fix, set the constants in `current.cfg` to match what the code now does (for example `LOCKED = TRUE`, `ATOMIC_WRITE = TRUE`), rerun every invariant, and update "Expected results". A half fix shows up as the matching row above.
+2. If it changes the locking or how the file is written, set `LOCKED` and `ATOMIC_WRITE` in `current.cfg` to what the code now does, rerun every invariant, and update "Expected results". Dropping either part shows up as the matching half-fix row above.
 3. If it adds a new edit (say, renaming a server), add its steps as actions in `SshConfigEdits.tla`, one action per step another thread cannot interrupt, add a request to `MC.tla`, and confirm the model fails for it under `current.cfg` before trusting a pass.
 4. A violation the code cannot actually produce means the model drifted from the code: fix the model's step to match the code, and say so. Never weaken an invariant to make it pass.
 
@@ -64,9 +66,11 @@ Findings in the current code, as TLC's shortest traces in the code's terms:
 
 | Model step | Code |
 | --- | --- |
-| `AddCheck`, `AddAppend` | `inventory.add_server`: `load_servers()` duplicate check; `ssh_config_path().open("a")` |
-| `RemoveCheck`, `RemoveRead`, `Truncate`, `Write` | `inventory.remove_server`: `load_servers()`, `path.read_text()`, `path.write_text()` |
-| `ReorderRead`, `Truncate`, `Write` | `inventory.reorder_servers`: `path.read_text()`, `path.write_text()` |
+| `AddCheck`, `AddAppend` | `inventory.add_server`: `load_servers()` duplicate check; `_write_atomic(path, old + block)` |
+| `RemoveCheck`, `RemoveRead`, `Truncate`, `Write` | `inventory.remove_server` → `_remove_server`: `load_servers()`, `path.read_text()`, `_write_atomic` |
+| `ReorderRead`, `Truncate`, `Write` | `inventory.reorder_servers` → `_reorder_servers`: `path.read_text()`, `_write_atomic` |
+| `LOCKED` | `inventory._edit_lock`, held by `add_server`, `remove_server`, `reorder_servers` |
+| `ATOMIC_WRITE` | `inventory._write_atomic`: `tempfile.mkstemp` in the same folder, `os.fsync`, `os.replace` |
 | `Poll` | `app.Monitor.poll_once` → `inventory.load_servers`; consequence in `probe.Prober._forget` |
 | concurrency | `app.start_server`: `ThreadingHTTPServer`, `Monitor.run_forever` thread |
 

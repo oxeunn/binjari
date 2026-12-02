@@ -14,7 +14,9 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +57,34 @@ def data_dir() -> Path:
 
 def ssh_config_path() -> Path:
     return data_dir() / "ssh_config"
+
+
+# Every edit of ssh_config reads, changes, and writes it while holding this lock, and writes by
+# replacing the whole file at once, so requests on other threads never lose, revive, or
+# duplicate a server, and the poll never reads a half-written list. verification/tla checks
+# that both parts are needed.
+_edit_lock = threading.RLock()
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write a temporary file beside `path`, then swap it in: a reader sees the old or the new list."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".ssh_config.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # Windows refuses while another thread has the file open
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def ensure_config() -> None:
@@ -170,6 +200,11 @@ def set_password(alias: str, password: str) -> None:
 def reorder_servers(aliases: list[str]) -> None:
     """Rewrite ssh_config so plain Host blocks follow this order. Pattern blocks such as
     `Host *` keep their place, since ssh applies the first value it finds."""
+    with _edit_lock:
+        _reorder_servers(aliases)
+
+
+def _reorder_servers(aliases: list[str]) -> None:
     path = ssh_config_path()
     blocks: list[list[str]] = [[]]  # blocks[0] holds whatever comes before the first Host line
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -182,7 +217,7 @@ def reorder_servers(aliases: list[str]) -> None:
     queue = iter(plain[a] for a in aliases)
     ordered = [blocks[0]] + [next(queue) if _plain_alias(b[0]) else b for b in blocks[1:]]
     text = "\n".join(line for b in ordered for line in b)
-    path.write_text(re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n", encoding="utf-8", newline="\n")
+    _write_atomic(path, re.sub(r"\n{3,}", "\n\n", text).rstrip("\n") + "\n")
 
 
 def add_server(alias: str, hostname: str, user: str, port: int, password: str) -> Server:
@@ -194,19 +229,25 @@ def add_server(alias: str, hostname: str, user: str, port: int, password: str) -
         raise InventoryError("user name looks invalid")
     if not 1 <= port <= 65535:
         raise InventoryError("port must be 1-65535")
-    if alias in {s.alias for s in load_servers()}:
-        raise InventoryError(f"{alias} already exists")
-    if password:  # first, so a refused keychain leaves no server behind without its password
-        set_password(alias, password)
     block = f"\nHost {alias}\n    HostName {hostname}\n    User {user}\n"
     if port != 22:
         block += f"    Port {port}\n"
-    with ssh_config_path().open("a", encoding="utf-8", newline="\n") as f:
-        f.write(block)
+    with _edit_lock:
+        if alias in {s.alias for s in load_servers()}:
+            raise InventoryError(f"{alias} already exists")
+        if password:  # first, so a refused keychain leaves no server behind without its password
+            set_password(alias, password)
+        path = ssh_config_path()
+        _write_atomic(path, path.read_text(encoding="utf-8") + block)
     return Server(alias, hostname, user, port)
 
 
 def remove_server(alias: str) -> None:
+    with _edit_lock:
+        _remove_server(alias)
+
+
+def _remove_server(alias: str) -> None:
     if alias not in {s.alias for s in load_servers()}:
         raise InventoryError(f"{alias} does not exist")
     path = ssh_config_path()
@@ -219,5 +260,5 @@ def remove_server(alias: str) -> None:
         if not skipping:
             kept.append(line)
     text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip("\n") + "\n"
-    path.write_text(text, encoding="utf-8", newline="\n")
+    _write_atomic(path, text)
     set_password(alias, "")
