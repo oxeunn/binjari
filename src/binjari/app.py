@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import secrets
+import ssl
 import sys
 import threading
 import urllib.request
@@ -24,7 +25,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import unquote
 
-from binjari import __version__
+from binjari import __version__, update
 from binjari.inventory import (InventoryError, KeychainUnavailable, add_server, data_dir, ensure_config,
                                load_passwords, load_servers, remove_server, reorder_servers, retry_keychain,
                                set_password)
@@ -106,6 +107,7 @@ class Monitor:
             "updated": datetime.now().isoformat(timespec="seconds"),
             "interval_s": POLL_INTERVAL_S,
             "error": error,
+            "update": update.latest,
             "servers": [asdict(st) for st in statuses],
         }
         with self._lock:
@@ -218,6 +220,7 @@ def start_server() -> tuple[ThreadingHTTPServer, str]:
     """Serve the dashboard on a free port in background threads; return the server and its URL."""
     monitor = Monitor()
     threading.Thread(target=monitor.run_forever, daemon=True).start()
+    update.start(monitor.refresh_soon)
     server = ThreadingHTTPServer((HOST, 0), make_handler(monitor, secrets.token_urlsafe(24)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://{HOST}:{server.server_address[1]}/"
@@ -264,7 +267,16 @@ def check() -> int:
         json.load(resp)
     server.shutdown()
     ok = "<title>Binjari</title>" in page and "__TOKEN__" not in page
-    print(f"binjari {__version__} check {'ok' if ok else 'FAILED'}: {url}", flush=True)
+    # The update check must reach GitHub over verified TLS from the bundled app. A missing
+    # network is fine here; a certificate failure means certifi was not bundled.
+    try:
+        found = update.fetch()
+        note = f"update check ok (newer: {found['version'] if found else 'none'})"
+    except ssl.SSLCertVerificationError as exc:
+        ok, note = False, f"update check FAILED certificate verification: {exc}"
+    except OSError as exc:
+        note = f"update check skipped, no network: {exc}"
+    print(f"binjari {__version__} check {'ok' if ok else 'FAILED'}: {url}; {note}", flush=True)
     return 0 if ok else 1
 
 

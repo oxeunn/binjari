@@ -1,11 +1,13 @@
 """Serve the dashboard with made-up servers, for screenshots and UI work. No SSH, no keychain.
 
-    uv run scripts/demo.py          # prints the URL; Ctrl+C to stop
+    uv run scripts/demo.py            # prints the URL; Ctrl+C to stop
+    uv run scripts/demo.py --update   # also show the "new version available" notice
 """
 
 import math
 import os
 import secrets
+import sys
 import tempfile
 import threading
 from dataclasses import asdict
@@ -86,7 +88,8 @@ class DemoMonitor:
         by_alias = {s.alias: s for s in SERVERS}
         ordered = [by_alias[s.alias] for s in inventory.load_servers() if s.alias in by_alias]
         return {"updated": datetime.now().isoformat(timespec="seconds"), "interval_s": POLL_INTERVAL_S,
-                "error": None, "servers": [asdict(s) for s in ordered]}
+                "error": None, "servers": [asdict(s) for s in ordered],
+                "update": {"version": "9.9.9", "url": "https://github.com/oxeunn/binjari/releases"} if "--update" in sys.argv else None}
 
     def refresh_soon(self) -> None: ...
     def retry_now(self, alias: str) -> None: ...

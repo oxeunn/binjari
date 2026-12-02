@@ -124,6 +124,11 @@
   .error.unreachable { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
   .error.unreachable button { flex: none; padding: 4px 10px; font-size: 13px; }
   .banner { flex: none; }
+  .update { flex: none; display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+            background: color-mix(in srgb, var(--accent) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .update a { color: var(--accent); font-weight: 600; }
+  .update .spacer { flex: 1; }
+  .update button { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
   .empty { text-align: center; color: var(--muted); padding: 60px 0; }
   dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 20px 22px;
            width: min(420px, calc(100vw - 32px)); }
@@ -198,6 +203,7 @@
 <script>
 const TOKEN = "__TOKEN__";
 let settings = __SETTINGS__;
+let dismissedUpdate = "";
 const CLIENT_REFRESH_MS = 3000;
 const $ = (id) => document.getElementById(id);
 let lastJson = "";
@@ -288,7 +294,10 @@ function render(data) {
     <span class="pill"><b>${gpus.length}</b> GPUs</span>
     <span class="free-menu ${freeOpen}"><button class="pill free" data-free title="Where the free GPUs are"><b>${free}</b> free ▾</button>
       <div class="free-list">${freeList}</div></span>`;
-  const banner = data.error ? `<div class="error banner">${esc(data.error)}</div>` : "";
+  const banner = (data.error ? `<div class="error banner">${esc(data.error)}</div>` : "")
+    + (data.update && data.update.version !== dismissedUpdate ? `<div class="update">Binjari ${esc(data.update.version)} is available.
+        <a href="${esc(data.update.url)}" target="_blank" rel="noopener">Download</a><span class="spacer"></span>
+        <button data-action="dismiss-update" data-version="${esc(data.update.version)}" title="Hide until the next version">×</button></div>` : "");
   const scroll = document.querySelector(".strip")?.scrollLeft || 0;
   const cardScroll = Object.fromEntries([...document.querySelectorAll(".card[data-alias]")].map((c) => [c.dataset.alias, c.scrollTop]));
   $("grid").innerHTML = banner + (servers.length ? `<div class="strip" style="--cols:${settings.columns}">${servers.map(card).join("")}</div>`
@@ -367,7 +376,10 @@ document.addEventListener("click", async (e) => {
   const action = e.target.closest("[data-action]");
   if (!action) return;
   const alias = action.dataset.alias;
-  if (action.dataset.action === "columns") {
+  if (action.dataset.action === "dismiss-update") {
+    dismissedUpdate = action.dataset.version;
+    lastJson = ""; refresh();
+  } else if (action.dataset.action === "columns") {
     const columns = Number(action.dataset.n);
     settings = { ...settings, columns };
     drawSettings();

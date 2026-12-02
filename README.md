@@ -32,6 +32,7 @@
 - **Who is running what.** Each busy GPU shows a chip per user with the memory they hold. Hover a chip (or click it) to see the full commands they run, such as `python -u -m train --config ~/configs/h64.yaml`; data-loader workers fold into one line.
 - **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`. The header counts them, and clicking the count lists where they are.
 - **Manage servers in the app.** Add, remove, and change passwords from the window. Servers that accept your SSH key need no password.
+- **Tells you about new versions.** When a newer release is out, a notice at the top links to it.
 - **Agentless.** Binjari connects over SSH and runs `nvidia-smi` and `ps` every 10 seconds. Nothing is installed or left running on the servers.
 
 ## Install
@@ -96,6 +97,7 @@ Include "~/Library/Application Support/Binjari/ssh_config"
 
 - The window talks to a local web server on `127.0.0.1` with a random port. Other machines on your network cannot reach it.
 - Adding, removing, and changing passwords require a token that is created fresh each time the app starts.
+- To notice new versions, Binjari asks GitHub for the latest release when it starts and every 12 hours. The request carries nothing but the app's version.
 - Command lines are shown in full. That is the same information `ps` shows any user on the server, but if someone passes a secret on the command line, Binjari shows it too.
 
 ## Troubleshooting
