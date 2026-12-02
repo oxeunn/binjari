@@ -16,7 +16,7 @@ from binjari import __version__  # noqa: E402
 a = Analysis(
     [str(ROOT / "src" / "binjari" / "__main__.py")],
     pathex=[str(ROOT / "src")],
-    datas=[(str(ROOT / "src" / "binjari" / "dashboard.html"), "binjari")],
+    datas=[(str(ROOT / "src" / "binjari" / name), "binjari") for name in ("dashboard.html", "icon.png")],
     hiddenimports=collect_submodules("keyring.backends"),  # keyring finds its backends by entry point
     excludes=["tkinter"],
 )

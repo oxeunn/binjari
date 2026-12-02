@@ -140,6 +140,12 @@ def parse_status(server: Server, output: str) -> Status:
     )
 
 
+def error_status(server: Server, message: str) -> Status:
+    """A card that shows only this message."""
+    return Status(alias=server.alias, hostname=server.hostname, user=server.user, port=server.port,
+                  fetched_at=datetime.now().isoformat(timespec="seconds"), error=message)
+
+
 @dataclass
 class _Connection:
     key: tuple
@@ -174,7 +180,7 @@ class Prober:
         failure = self._failures.get(server.alias)
         if failure and failure.key == key and time.monotonic() < failure.retry_at:
             wait = int(failure.retry_at - time.monotonic())
-            return self._error(server, f"{failure.error} (next retry in {wait}s)")
+            return error_status(server, f"Unreachable: {failure.error} (next retry in {wait}s)")
         try:
             client = self._client(server, password, key)
             _stdin, stdout, _stderr = client.exec_command(REMOTE_SCRIPT, timeout=COMMAND_TIMEOUT_S)
@@ -185,14 +191,9 @@ class Prober:
             delay = min(RETRY_BASE_S * 2 ** (count - 1), RETRY_MAX_S)
             error = f"{type(exc).__name__}: {exc}"
             self._failures[server.alias] = _Failure(key, count, time.monotonic() + delay, error)
-            return self._error(server, f"{error} (next retry in {delay}s)")
+            return error_status(server, f"Unreachable: {error} (next retry in {delay}s)")
         self._failures.pop(server.alias, None)
         return status
-
-    @staticmethod
-    def _error(server: Server, message: str) -> Status:
-        return Status(alias=server.alias, hostname=server.hostname, user=server.user, port=server.port,
-                      fetched_at=datetime.now().isoformat(timespec="seconds"), error=message)
 
     def _client(self, server: Server, password: str | None, key: tuple) -> paramiko.SSHClient:
         with self._lock:

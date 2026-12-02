@@ -28,9 +28,9 @@
 
 ## Features
 
-- **One window for all your servers.** A card per server with CPU load, RAM, disk, and every GPU's utilization, memory, temperature, and the last ten minutes of activity. Cards flow into more columns as the window grows.
-- **Who is running what.** Each busy GPU lists its users and the command each one runs, such as `alice 66G  python -u -m train --config ~/configs/h64.yaml`. Data-loader workers fold into one line, and hovering shows the full command.
-- **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`, and the header counts them.
+- **One window for all your servers.** A card per server with CPU load, RAM, disk, and every GPU's utilization, memory, temperature, and the last ten minutes of activity. Servers sit side by side and more continue to the right. Choose two, three (the default), or four per row under the **settings** button, and drag a card by its **⠿** grip to reorder.
+- **Who is running what.** Each busy GPU shows a chip per user with the memory they hold. Hover a chip (or click it) to see the full commands they run, such as `python -u -m train --config ~/configs/h64.yaml`; data-loader workers fold into one line.
+- **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`. The header counts them, and clicking the count lists where they are.
 - **Manage servers in the app.** Add, remove, and change passwords from the window. Servers that accept your SSH key need no password.
 - **Agentless.** Binjari connects over SSH and runs `nvidia-smi` and `ps` every 10 seconds. Nothing is installed or left running on the servers.
 
@@ -76,10 +76,11 @@ The card fills in within a few seconds. To change a password or remove a server,
 | What | Where |
 | --- | --- |
 | Server list | macOS: `~/Library/Application Support/Binjari/ssh_config`<br>Windows: `%APPDATA%\Binjari\ssh_config` |
-| Passwords | macOS Keychain or Windows Credential Manager, under the service name `Binjari`, one entry per server |
+| Passwords | macOS Keychain or Windows Credential Manager: one entry, service `Binjari`, account `passwords` |
+| View settings | `settings.json` next to the server list |
 | Logs | `logs/binjari.log` next to the server list |
 
-The server list uses the OpenSSH config format, so you can edit it by hand. To reach the same servers with `ssh <name>` from a terminal, add this line to the top of `~/.ssh/config` on macOS:
+The server list uses the OpenSSH config format, so you can edit it by hand; the app shows servers in the file's order. To reach the same servers with `ssh <name>` from a terminal, add this line to the top of `~/.ssh/config` on macOS:
 
 ```sshconfig
 Include "~/Library/Application Support/Binjari/ssh_config"
@@ -100,6 +101,8 @@ Include "~/Library/Application Support/Binjari/ssh_config"
 ## Troubleshooting
 
 - **A server shows "Unreachable".** Check that `ssh user@host` works from a terminal on the same computer.
+- **macOS asks for your login password for "Binjari".** Binjari is asking to read its saved passwords. Enter your Mac login password and choose **Always Allow**. Since all passwords share one keychain entry, this happens at most once after each update.
+- **Cards say "Waiting for keychain access".** Keychain access was denied, so Binjari connects to no server rather than fall back to SSH keys, which would log failed logins on servers that take only passwords. Click **Retry now** on any card to be asked again.
 - **Something else is wrong.** Read the log (see [Where your data lives](#where-your-data-lives)). To log every request too, start Binjari with the environment variable `BINJARI_DEBUG=1`.
 
 Bugs and ideas are welcome in [Issues](https://github.com/oxeunn/binjari/issues).

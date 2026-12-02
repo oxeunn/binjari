@@ -4,14 +4,19 @@
 """
 
 import math
+import os
 import secrets
+import tempfile
 import threading
 from dataclasses import asdict
 from datetime import datetime
 from http.server import ThreadingHTTPServer
 
-from binjari.app import HOST, POLL_INTERVAL_S, make_handler
-from binjari.probe import Gpu, GpuProcess, GpuUser, Status
+os.environ["BINJARI_HOME"] = tempfile.mkdtemp(prefix="binjari-demo-")  # never touch the real server list
+
+from binjari import inventory  # noqa: E402
+from binjari.app import HOST, POLL_INTERVAL_S, make_handler  # noqa: E402
+from binjari.probe import Gpu, GpuProcess, GpuUser, Status  # noqa: E402
 
 GIB = 1024
 
@@ -54,16 +59,34 @@ SERVERS = [
         gpu(3, "H200", 140, 33),
     ], 43, 96, 640, 2015, 12.5, 15.0),
     server("lab-l40s", "192.0.2.12", "alice", [
-        gpu(0, "L40S", 48, 52, [("erin", 41, "VLLM::EngineCore"), ("erin", 0.8, "uvicorn api.server:app --port 8800")], 23, 3.0),
+        gpu(0, "L40S", 48, 52, [("erin", 30, "VLLM::EngineCore"), ("erin", 0.8, "uvicorn api.server:app --port 8800"),
+                                ("frank", 4, "python eval.py --task a"), ("frank", 4, "python eval.py --task b"),
+                                ("frank", 4, "python eval.py --task c")], 23, 3.0),
         gpu(1, "L40S", 48, 27),
     ], 4, 32, 96, 256, 1.6, 3.6),
+    server("lab-a6000", "192.0.2.13", "alice", [
+        gpu(0, "RTX A6000", 48, 64, [("grace", 22, "python train_seg.py --epochs 80")], 91, 0.7),
+        gpu(1, "RTX A6000", 48, 35),
+    ], 6, 32, 80, 256, 0.4, 1.8),
+    server("lab-v100", "192.0.2.14", "alice", [
+        gpu(i, "V100 32GB", 32, 33 + i) for i in range(4)
+    ], 1, 40, 40, 384, 2.2, 3.6),
 ]
 
 
 class DemoMonitor:
+    """Serves SERVERS in the order of a throwaway ssh_config, so dragging cards works."""
+
+    def __init__(self) -> None:
+        inventory.ensure_config()
+        for s in SERVERS:
+            inventory.ssh_config_path().open("a").write(f"\nHost {s.alias}\n    HostName {s.hostname}\n")
+
     def snapshot(self) -> dict:
+        by_alias = {s.alias: s for s in SERVERS}
+        ordered = [by_alias[s.alias] for s in inventory.load_servers() if s.alias in by_alias]
         return {"updated": datetime.now().isoformat(timespec="seconds"), "interval_s": POLL_INTERVAL_S,
-                "error": None, "servers": [asdict(s) for s in SERVERS]}
+                "error": None, "servers": [asdict(s) for s in ordered]}
 
     def refresh_soon(self) -> None: ...
     def retry_now(self, alias: str) -> None: ...

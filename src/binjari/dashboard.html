@@ -22,11 +22,30 @@
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif; }
   header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line);
            padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
-  h1 { font-size: 18px; margin: 0; }
+  h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  h1 img { width: 26px; height: 26px; }
+  .settings { position: relative; }
+  .settings > button { border-color: transparent; color: var(--muted); padding: 6px; line-height: 0; }
+  .settings-panel { display: none; position: absolute; right: 0; top: 36px; z-index: 3; width: 220px; padding: 12px;
+                    background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
+  .settings.open .settings-panel { display: block; }
+  .settings-panel h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 8px; }
+  .segmented { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .segmented button { flex: 1; border: 0; border-radius: 0; padding: 6px 0; }
+  .segmented button + button { border-left: 1px solid var(--line); }
+  .segmented button.on { background: var(--accent); color: #fff; }
   .summary { display: flex; gap: 8px; flex-wrap: wrap; }
   .pill { background: var(--chip); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
   .pill b { font-variant-numeric: tabular-nums; }
   .pill.free b { color: var(--ok); }
+  button.pill { border: 0; cursor: pointer; font-size: 13px; }
+  .free-menu { position: relative; }
+  .free-list { display: none; position: absolute; left: 0; top: 30px; z-index: 3; min-width: 220px; padding: 6px 0;
+               background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
+  .free-menu.open .free-list { display: block; }
+  .free-list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 6px 12px; font-size: 13px; }
+  .free-list button span { color: var(--muted); }
+  .free-list .none { padding: 6px 12px; color: var(--muted); font-size: 13px; }
   .spacer { flex: 1; }
   .updated { color: var(--muted); font-size: 13px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
@@ -36,11 +55,25 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.danger { color: var(--hot); }
   button:hover { filter: brightness(.97); }
-  main { padding: 20px 24px 40px; display: grid; gap: 18px;
-         grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
+  /* Servers sit side by side, --cols to a window (a setting), and more continue to the right.
+     The row is as tall as its tallest card, never taller than the window; a card longer than
+     the window scrolls inside itself. */
+  body { height: 100vh; display: flex; flex-direction: column; }
+  header { flex: none; }
+  main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 24px 12px; }
+  .strip { --cols: 4; max-height: 100%; min-height: 0; display: flex; align-items: stretch; gap: 18px; overflow-x: auto;
+           padding-bottom: 8px; scroll-snap-type: x proximity; }
+  .strip > .card { flex: 0 0 max(300px, calc((100% - (var(--cols) - 1) * 18px) / var(--cols)));
+                   overflow-y: auto; scroll-snap-align: start; }
+  /* Fade the right edge while more servers wait off to the right; macOS hides idle scrollbars. */
+  .strip.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+                      mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
           padding: 16px 18px; min-width: 0; container-type: inline-size; }
   .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+  .grip { color: var(--muted); cursor: grab; user-select: none; -webkit-user-select: none; margin-left: -6px; padding: 0 2px; }
+  .card.dragging { opacity: .45; }
+  .card.flash { outline: 2px solid var(--accent); outline-offset: 2px; }
   .alias { font-size: 16px; font-weight: 650; }
   .addr { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-head .spacer { flex: 1; }
@@ -50,10 +83,11 @@
                border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.15); z-index: 3; min-width: 160px; overflow: hidden; }
   .menu.open .menu-list { display: block; }
   .menu-list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 8px 12px; }
-  .sys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; }
-  .metric .label { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 4px;
-                   white-space: nowrap; }
-  .metric .label b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  /* Label above value, so all three fit on one line even in a narrow card. */
+  .metric .label { font-size: 11px; color: var(--muted); }
+  .metric .value { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 1px 0 5px;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
   .bar > i { display: block; height: 100%; border-radius: 3px; transition: width .4s; }
   .gpu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -71,20 +105,26 @@
   .users { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { background: var(--chip); border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
   .chip small { color: var(--muted); }
-  .gpu-table tr.procrow td { border-top: 0; padding: 0 0 8px; }
-  .gpu-table tr.procrow td + td { max-width: 0; }  /* long commands take the spanned width, never widen it */
-  .procs { margin: 0; padding: 0; list-style: none; font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
-           color: var(--muted); display: grid; }
-  .procs li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .procs b { color: var(--text); font-weight: 500; }
-  .procs small { display: inline-block; min-width: 4.5em; }
+  .chip[data-tip] { cursor: pointer; }
+  .chip[data-tip]:hover, .chip[data-tip]:focus-visible { background: color-mix(in srgb, var(--accent) 14%, var(--chip)); outline: none; }
+  /* What a user runs on a GPU, shown beside their chip on hover or click. One element above
+     everything, so a card's own scrolling cannot clip it. */
+  .tip { display: none; position: fixed; z-index: 10; max-width: min(620px, calc(100vw - 24px)); padding: 10px 12px;
+         background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+         box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+  .tip.show { display: block; }
+  .tip h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .tip ul { margin: 0; padding: 0; list-style: none; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .tip li { white-space: pre-wrap; word-break: break-all; padding: 2px 0; }
+  .tip li + li { border-top: 1px solid var(--line); }
+  .tip small { color: var(--muted); margin-right: 8px; }
   .free-tag { color: var(--ok); font-weight: 600; font-size: 12px; }
   .error { color: var(--hot); background: color-mix(in srgb, var(--hot) 10%, transparent); border-radius: 8px; padding: 10px 12px;
            font-size: 13px; word-break: break-word; }
   .error.unreachable { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
   .error.unreachable button { flex: none; padding: 4px 10px; font-size: 13px; }
-  .banner { grid-column: 1 / -1; }
-  .empty { grid-column: 1 / -1; text-align: center; color: var(--muted); padding: 60px 0; }
+  .banner { flex: none; }
+  .empty { text-align: center; color: var(--muted); padding: 60px 0; }
   dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 20px 22px;
            width: min(420px, calc(100vw - 32px)); }
   dialog::backdrop { background: rgba(0,0,0,.35); }
@@ -103,19 +143,21 @@
   @container (max-width: 600px) {
     .hide-sm { display: none; }
   }
-  @container (max-width: 400px) {
-    .sys { grid-template-columns: 1fr; }
-  }
 </style>
 </head>
 <body>
 <header>
-  <h1 title="Binjari __VERSION__">Binjari</h1>
+  <h1 title="Binjari __VERSION__"><img src="/icon.png" alt="">Binjari</h1>
   <div class="summary" id="summary"></div>
   <div class="spacer"></div>
   <span class="updated" id="updated">connecting…</span>
+  <div class="settings" id="settings"><button title="Settings" aria-label="Settings" data-settings><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    <div class="settings-panel"><h2>Servers per row</h2><div class="segmented" id="cols"></div></div></div>
   <button class="primary" id="add-btn">+ Add server</button>
 </header>
+<div class="tip" id="tip" role="tooltip"></div>
 <main id="grid"><div class="empty">Collecting status… the first poll takes a few seconds.</div></main>
 
 <dialog id="add-dialog">
@@ -155,6 +197,7 @@
 
 <script>
 const TOKEN = "__TOKEN__";
+let settings = __SETTINGS__;
 const CLIENT_REFRESH_MS = 3000;
 const $ = (id) => document.getElementById(id);
 let lastJson = "";
@@ -162,21 +205,22 @@ let lastJson = "";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const gb = (mib) => (mib / 1024).toFixed(mib >= 10240 ? 0 : 1);
 const size = (kib) => kib >= 1024 ** 3 ? `${(kib / 1024 ** 3).toFixed(1)} TB` : `${(kib / 1024 ** 2).toFixed(0)} GB`;
+// Traffic-light fill: green has room, orange is getting full, red is (nearly) full.
 const color = (f) => f < 0.5 ? "var(--ok)" : f < 0.85 ? "var(--warn)" : "var(--hot)";
-const bar = (f) => { const c = Math.min(Math.max(f, 0), 1); return `<div class="bar"><i style="width:${(c * 100).toFixed(1)}%;background:${color(c)}"></i></div>`; };
+const bar = (f, fill) => { const c = Math.min(Math.max(f, 0), 1); return `<div class="bar"><i style="width:${(c * 100).toFixed(1)}%;background:${fill}"></i></div>`; };
 
 function spark(values) {
   if (!values || values.length < 2) return `<svg class="spark"></svg>`;
   const w = 90, h = 22, n = values.length;
-  const pts = values.map((v, i) => `${(i / (n - 1) * w).toFixed(1)},${(h - 1 - (v / 100) * (h - 2)).toFixed(1)}`).join(" ");
   const last = values[n - 1] / 100;
+  const pts = values.map((v, i) => `${(i / (n - 1) * w).toFixed(1)},${(h - 1 - (v / 100) * (h - 2)).toFixed(1)}`).join(" ");
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><title>GPU utilization, last ${n} samples</title>
     <polyline points="0,${h} ${pts} ${w},${h}" fill="${color(last)}" fill-opacity=".15" stroke="none"/>
     <polyline points="${pts}" fill="none" stroke="${color(last)}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
-function metric(label, value, fraction) {
-  return `<div class="metric"><div class="label">${label}<b>${value}</b></div>${bar(fraction)}</div>`;
+function metric(label, value, fraction, title = "") {
+  return `<div class="metric" title="${esc(title)}"><div class="label">${label}</div><div class="value">${value}</div>${bar(fraction, color(fraction))}</div>`;
 }
 
 function card(s) {
@@ -184,49 +228,51 @@ function card(s) {
   const menu = `<div class="menu"><button title="More" data-menu>⋯</button><div class="menu-list">
       <button data-action="password" data-alias="${esc(s.alias)}">Change password</button>
       <button class="danger" data-action="remove" data-alias="${esc(s.alias)}">Remove server</button></div></div>`;
-  const head = `<div class="card-head"><span class="dot ${s.error ? "down" : ""}"></span><span class="alias">${esc(s.alias)}</span>
+  const head = `<div class="card-head"><span class="grip" draggable="true" data-grip title="Drag to reorder">⠿</span>
+      <span class="dot ${s.error ? "down" : ""}"></span><span class="alias">${esc(s.alias)}</span>
       <span class="addr">${addr}</span><span class="spacer"></span>${menu}</div>`;
-  if (s.error) return `<section class="card">${head}<div class="error unreachable"><span>Unreachable: ${esc(s.error)}</span>
+  if (s.error) return `<section class="card" data-alias="${esc(s.alias)}">${head}<div class="error unreachable"><span>${esc(s.error)}</span>
       <button data-action="retry" data-alias="${esc(s.alias)}">Retry now</button></div></section>`;
 
   const memUsed = s.mem_total_mib - s.mem_avail_mib, diskUsed = s.disk_total_kib - s.disk_free_kib;
   const sys = `<div class="sys">
-      ${metric("CPU load", `${s.load1.toFixed(0)} / ${s.cores}`, s.load1 / Math.max(s.cores, 1))}
-      ${metric("RAM", `${gb(memUsed)} / ${gb(s.mem_total_mib)} GB`, memUsed / Math.max(s.mem_total_mib, 1))}
-      ${metric("Disk", `${size(s.disk_free_kib)} free / ${size(s.disk_total_kib)}`, diskUsed / Math.max(s.disk_total_kib, 1))}</div>`;
-  if (!s.gpus.length) return `<section class="card">${head}${sys}<div class="hint">No NVIDIA GPU found.</div></section>`;
+      ${metric("CPU load", `${s.load1.toFixed(0)} / ${s.cores}`, s.load1 / Math.max(s.cores, 1), `load average ${s.load1} on ${s.cores} cores`)}
+      ${metric("RAM used", `${gb(memUsed)} / ${gb(s.mem_total_mib)} GB`, memUsed / Math.max(s.mem_total_mib, 1))}
+      ${metric("Disk free", size(s.disk_free_kib), diskUsed / Math.max(s.disk_total_kib, 1), `${size(s.disk_free_kib)} free of ${size(s.disk_total_kib)} (home)`)}</div>`;
+  if (!s.gpus.length) return `<section class="card" data-alias="${esc(s.alias)}">${head}${sys}<div class="hint">No NVIDIA GPU found.</div></section>`;
 
   const rows = s.gpus.map((g) => {
     const users = g.free ? `<span class="free-tag">free</span>`
-      : `<div class="users">${g.users.map((u) => `<span class="chip">${esc(u.user)} <small>${gb(u.mem_mib)}G${u.processes.length > 1 ? " ×" + u.processes.length : ""}</small></span>`).join("") || `<span class="chip">in use</span>`}</div>`;
+      : `<div class="users">${g.users.map((u) => `<span class="chip" tabindex="0" data-tip="${esc(tipFor(s.alias, g, u))}">${esc(u.user)}
+          <small>${gb(u.mem_mib)}G${u.processes.length > 1 ? " ×" + u.processes.length : ""}</small></span>`).join("") || `<span class="chip">in use</span>`}</div>`;
     return `<tr class="${g.free ? "free" : ""}">
       <td><span class="idx">${g.index}</span></td>
       <td class="gname hide-sm">${esc(g.name)}</td>
-      <td><div class="cellbar">${bar(g.util_pct / 100)}<span>${g.util_pct}%</span></div></td>
+      <td><div class="cellbar">${bar(g.util_pct / 100, color(g.util_pct / 100))}<span>${g.util_pct}%</span></div></td>
       <td class="hide-sm">${spark(g.util_history)}</td>
-      <td><div class="cellbar">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
+      <td><div class="cellbar">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1), color(g.mem_used_mib / Math.max(g.mem_total_mib, 1)))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
       <td class="temp ${g.temp_c >= 80 ? "hot" : ""}">${g.temp_c}°</td>
-      <td>${users}</td></tr>${procs(g)}`;
+      <td>${users}</td></tr>`;
   }).join("");
-  return `<section class="card">${head}${sys}<table class="gpu-table"><thead><tr>
+  return `<section class="card" data-alias="${esc(s.alias)}">${head}${sys}<table class="gpu-table"><thead><tr>
       <th>GPU</th><th class="hide-sm">Model</th><th>Util</th><th class="hide-sm">Last 10 min</th><th>Memory</th><th>Temp</th><th>Users</th>
     </tr></thead><tbody>${rows}</tbody></table></section>`;
 }
 
-// What each user runs, one line per distinct command (multi-GPU jobs repeat the same one).
-function procs(g) {
-  const lines = g.users.flatMap((u) => {
-    const byCommand = new Map();
-    for (const p of u.processes) {
-      const key = p.command || `pid ${p.pid}`;
-      const seen = byCommand.get(key) || { mem: 0, n: 0 };
-      byCommand.set(key, { mem: seen.mem + p.mem_mib, n: seen.n + 1 });
-    }
-    return [...byCommand].map(([cmd, { mem, n }]) =>
-      `<li title="${esc(u.user)}: ${esc(cmd)}"><b>${esc(u.user)}</b> <small>${gb(mem)}G${n > 1 ? " ×" + n : ""}</small> ${esc(cmd)}</li>`);
-  });
-  // A full-width row under the GPU row, so long commands cannot widen the table.
-  return lines.length ? `<tr class="procrow"><td></td><td colspan="6"><ul class="procs">${lines.join("")}</ul></td></tr>` : "";
+// What a user runs on a GPU, one line per distinct command (multi-GPU jobs repeat the same
+// one). Built at render time and looked up by key when the chip is hovered.
+const tips = new Map();
+function tipFor(alias, g, u) {
+  const byCommand = new Map();
+  for (const p of u.processes) {
+    const cmd = p.command || `pid ${p.pid}`;
+    const seen = byCommand.get(cmd) || { mem: 0, n: 0 };
+    byCommand.set(cmd, { mem: seen.mem + p.mem_mib, n: seen.n + 1 });
+  }
+  const key = `${alias}/${g.index}/${u.user}`;
+  tips.set(key, `<h3>${esc(u.user)} on ${esc(alias)} · GPU ${g.index}</h3><ul>${[...byCommand].map(([cmd, { mem, n }]) =>
+    `<li><small>${gb(mem)}G${n > 1 ? " ×" + n : ""}</small>${esc(cmd)}</li>`).join("")}</ul>`);
+  return key;
 }
 
 function render(data) {
@@ -234,19 +280,37 @@ function render(data) {
   const gpus = servers.flatMap((s) => s.gpus);
   const free = gpus.filter((g) => g.free).length;
   const online = servers.filter((s) => !s.error).length;
+  const freeBy = servers.map((s) => [s.alias, s.gpus.filter((g) => g.free).map((g) => g.index)]).filter(([, ids]) => ids.length);
+  const freeList = freeBy.map(([alias, ids]) => `<button data-action="goto" data-alias="${esc(alias)}">${esc(alias)}
+      <span>· GPU ${ids.join(", ")}</span></button>`).join("") || `<div class="none">No free GPU right now</div>`;
+  const freeOpen = document.querySelector(".free-menu.open") ? "open" : "";
   $("summary").innerHTML = `<span class="pill"><b>${online}/${servers.length}</b> online</span>
-    <span class="pill"><b>${gpus.length}</b> GPUs</span><span class="pill free"><b>${free}</b> free</span>`;
+    <span class="pill"><b>${gpus.length}</b> GPUs</span>
+    <span class="free-menu ${freeOpen}"><button class="pill free" data-free title="Where the free GPUs are"><b>${free}</b> free ▾</button>
+      <div class="free-list">${freeList}</div></span>`;
   const banner = data.error ? `<div class="error banner">${esc(data.error)}</div>` : "";
-  $("grid").innerHTML = banner + (servers.length ? servers.map(card).join("")
+  const scroll = document.querySelector(".strip")?.scrollLeft || 0;
+  const cardScroll = Object.fromEntries([...document.querySelectorAll(".card[data-alias]")].map((c) => [c.dataset.alias, c.scrollTop]));
+  $("grid").innerHTML = banner + (servers.length ? `<div class="strip" style="--cols:${settings.columns}">${servers.map(card).join("")}</div>`
     : `<div class="empty">${data.updated ? "No servers yet. Click “+ Add server”." : "Collecting status…"}</div>`);
+  const strip = document.querySelector(".strip");
+  if (strip) { strip.scrollLeft = scroll; strip.onscroll = markMore; markMore.call(strip); }
+  document.querySelectorAll(".card[data-alias]").forEach((c) => { c.scrollTop = cardScroll[c.dataset.alias] || 0; });
 }
+
+function markMore() {
+  this.classList.toggle("more-right", this.scrollLeft + this.clientWidth < this.scrollWidth - 2);
+}
+window.addEventListener("resize", () => { const s = document.querySelector(".strip"); if (s) markMore.call(s); });
 
 async function refresh() {
   try {
     const resp = await fetch("/api/status", { cache: "no-store" });
     const data = await resp.json();
     const json = JSON.stringify(data);
-    if (json !== lastJson && !document.querySelector(".menu.open")) { lastJson = json; render(data); }
+    if (json !== lastJson && !document.querySelector(".menu.open") && !dragAlias && !tipEl.classList.contains("show")) {
+      lastJson = json; render(data);
+    }
     const age = data.updated ? (Date.now() - new Date(data.updated)) / 1000 : Infinity;
     const stale = age > (data.interval_s || 10) * 3;
     $("updated").innerHTML = data.updated
@@ -284,14 +348,39 @@ wireDialog($("pass-dialog"), $("pass-form"), $("pass-error"),
            (v) => api("POST", `/api/servers/${encodeURIComponent(passAlias)}/password`, v));
 $("add-btn").onclick = () => { $("add-error").textContent = ""; $("add-dialog").showModal(); $("f-alias").focus(); };
 
+function drawSettings() {
+  $("cols").innerHTML = [2, 3, 4].map((n) =>
+    `<button data-action="columns" data-n="${n}" class="${settings.columns === n ? "on" : ""}">${n}</button>`).join("");
+}
+drawSettings();
+
 document.addEventListener("click", async (e) => {
+  const gear = e.target.closest("[data-settings]");
+  if (gear) { $("settings").classList.toggle("open"); return; }
+  if (!e.target.closest("#settings")) $("settings").classList.remove("open");
+  const freeBtn = e.target.closest("[data-free]");
+  if (!freeBtn) document.querySelectorAll(".free-menu.open").forEach((m) => m.classList.remove("open"));
+  else { freeBtn.parentElement.classList.toggle("open"); return; }
   const menuBtn = e.target.closest("[data-menu]");
   document.querySelectorAll(".menu.open").forEach((m) => { if (!menuBtn || m !== menuBtn.parentElement) m.classList.remove("open"); });
   if (menuBtn) { menuBtn.parentElement.classList.toggle("open"); return; }
   const action = e.target.closest("[data-action]");
   if (!action) return;
   const alias = action.dataset.alias;
-  if (action.dataset.action === "retry") {
+  if (action.dataset.action === "columns") {
+    const columns = Number(action.dataset.n);
+    settings = { ...settings, columns };
+    drawSettings();
+    const strip = document.querySelector(".strip");
+    if (strip) { strip.style.setProperty("--cols", columns); markMore.call(strip); }
+    try { settings = await api("POST", "/api/settings", { columns }); } catch (err) { alert(err.message); }
+  } else if (action.dataset.action === "goto") {
+    const target = document.querySelector(`.card[data-alias="${CSS.escape(alias)}"]`);
+    if (target) {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      target.classList.add("flash"); setTimeout(() => target.classList.remove("flash"), 1200);
+    }
+  } else if (action.dataset.action === "retry") {
     action.disabled = true; action.textContent = "Retrying…";
     try { await api("POST", `/api/servers/${encodeURIComponent(alias)}/retry`); setTimeout(refresh, 1500); }
     catch (err) { alert(err.message); action.disabled = false; action.textContent = "Retry now"; }
@@ -302,6 +391,82 @@ document.addEventListener("click", async (e) => {
     try { await api("DELETE", `/api/servers/${encodeURIComponent(alias)}`); lastJson = ""; setTimeout(refresh, 1500); }
     catch (err) { alert(err.message); }
   }
+});
+
+// Command tooltips: hover a user chip (or click it, or focus it with Tab) to see what runs.
+// The tooltip stays while the pointer is over it, so a command can be selected and copied.
+const tipEl = $("tip");
+let tipTimer = null, tipPinned = false;
+function showTip(chip) {
+  const html = tips.get(chip.dataset.tip);
+  if (!html) return;
+  clearTimeout(tipTimer);
+  tipEl.innerHTML = html;
+  tipEl.classList.add("show");
+  const r = chip.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  tipEl.style.left = `${Math.max(12, Math.min(r.right - w, innerWidth - w - 12))}px`;
+  tipEl.style.top = `${r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`;
+}
+function hideTip(now = false) {
+  clearTimeout(tipTimer);
+  const hide = () => { tipEl.classList.remove("show"); tipPinned = false; };
+  now ? hide() : (tipTimer = setTimeout(() => { if (!tipPinned) hide(); }, 200));
+}
+document.addEventListener("mouseover", (e) => {
+  const chip = e.target.closest("[data-tip]");
+  if (chip && !tipPinned) showTip(chip);
+  else if (e.target.closest("#tip")) clearTimeout(tipTimer);
+});
+document.addEventListener("mouseout", (e) => { if (e.target.closest("[data-tip], #tip")) hideTip(); });
+document.addEventListener("focusin", (e) => { const chip = e.target.closest("[data-tip]"); if (chip) showTip(chip); });
+document.addEventListener("focusout", (e) => { if (e.target.closest("[data-tip]")) hideTip(); });
+document.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-tip]");
+  if (chip) { showTip(chip); tipPinned = true; }
+  else if (!e.target.closest("#tip")) hideTip(true);
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(true); });
+document.addEventListener("scroll", () => { if (!tipPinned) hideTip(true); }, true);
+
+// Drag a card by its ⠿ grip to reorder; the new order is saved to ssh_config on drop.
+let dragAlias = null;
+const cardOf = (alias) => document.querySelector(`.card[data-alias="${CSS.escape(alias)}"]`);
+const order = () => [...document.querySelectorAll(".card[data-alias]")].map((c) => c.dataset.alias);
+let orderBefore = [];
+document.addEventListener("dragstart", (e) => {
+  const grip = e.target.closest && e.target.closest("[data-grip]");
+  if (!grip) return;
+  const card = grip.closest(".card");
+  dragAlias = card.dataset.alias;
+  orderBefore = order();
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragAlias);
+  e.dataTransfer.setDragImage(card, 24, 24);
+  card.classList.add("dragging");
+});
+document.addEventListener("dragover", (e) => {
+  if (!dragAlias) return;
+  e.preventDefault();
+  const over = e.target.closest && e.target.closest(".card[data-alias]");
+  const dragged = cardOf(dragAlias);
+  if (!over || !dragged || over === dragged) return;
+  const r = over.getBoundingClientRect();
+  const after = e.clientX > r.left + r.width / 2;
+  over.parentNode.insertBefore(dragged, after ? over.nextSibling : over);
+});
+document.addEventListener("drop", (e) => { if (dragAlias) e.preventDefault(); });
+document.addEventListener("dragend", async () => {
+  if (!dragAlias) return;
+  const card = cardOf(dragAlias);
+  if (card) card.classList.remove("dragging");
+  dragAlias = null;
+  const now = order();
+  if (now.join("\n") === orderBefore.join("\n")) return;
+  try { await api("POST", "/api/order", { aliases: now }); }
+  catch (err) { alert(err.message); }
+  const moved = cardOf(now.find((a) => a === (card && card.dataset.alias)) || "");
+  if (moved) moved.scrollIntoView({ inline: "nearest", block: "nearest" });
+  lastJson = ""; refresh();
 });
 
 refresh();

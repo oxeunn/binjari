@@ -25,13 +25,37 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from binjari import __version__
-from binjari.inventory import (InventoryError, add_server, data_dir, ensure_config, load_passwords, load_servers,
-                               remove_server, set_password)
-from binjari.probe import Prober, Status
+from binjari.inventory import (InventoryError, KeychainUnavailable, add_server, data_dir, ensure_config,
+                               load_passwords, load_servers, remove_server, reorder_servers, retry_keychain,
+                               set_password)
+from binjari.probe import Prober, Status, error_status
 
 HOST = "127.0.0.1"
 POLL_INTERVAL_S = 10
 PAGE = Path(__file__).with_name("dashboard.html")
+ICON = Path(__file__).with_name("icon.png")
+DEFAULT_SETTINGS = {"columns": 3}
+
+
+def load_settings() -> dict:
+    """View preferences from <data dir>/settings.json, with defaults for anything missing or invalid."""
+    try:
+        saved = json.loads((data_dir() / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        saved = {}
+    columns = saved.get("columns") if isinstance(saved, dict) else None
+    return {"columns": columns if columns in (2, 3, 4) else DEFAULT_SETTINGS["columns"]}
+
+
+def save_settings(changes: dict) -> dict:
+    settings = load_settings()
+    if "columns" in changes:
+        if changes["columns"] not in (2, 3, 4):
+            raise ValueError("columns must be 2, 3, or 4")
+        settings["columns"] = changes["columns"]
+    data_dir().mkdir(parents=True, exist_ok=True)
+    (data_dir() / "settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return settings
 
 logger = logging.getLogger("binjari")
 logging.getLogger("paramiko").setLevel(logging.WARNING)
@@ -54,6 +78,7 @@ class Monitor:
         self._wake.set()
 
     def retry_now(self, alias: str) -> None:
+        retry_keychain()  # a refused keychain is asked again only when the user retries
         self._prober.retry_now(alias)
         self.refresh_soon()
 
@@ -68,10 +93,15 @@ class Monitor:
         try:
             ensure_config()
             servers = load_servers()
-            passwords = load_passwords([s.alias for s in servers])
         except (InventoryError, OSError) as exc:
-            servers, passwords, error = load_servers(), {}, str(exc)
-        statuses: list[Status] = self._prober.poll(servers, passwords)
+            servers, error = [], str(exc)
+        try:
+            statuses: list[Status] = self._prober.poll(servers, load_passwords([s.alias for s in servers]))
+        except KeychainUnavailable as exc:
+            # Without the passwords, connecting would fall back to SSH keys and log failed
+            # logins on servers that only take passwords, so connect to none of them.
+            error = str(exc)
+            statuses = [error_status(s, "Waiting for keychain access. Click Retry now.") for s in servers]
         snapshot = {
             "updated": datetime.now().isoformat(timespec="seconds"),
             "interval_s": POLL_INTERVAL_S,
@@ -94,6 +124,7 @@ class Monitor:
 
 def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
     page = PAGE.read_text(encoding="utf-8").replace("__TOKEN__", token).replace("__VERSION__", __version__)
+    icon = ICON.read_bytes()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args) -> None:
@@ -122,7 +153,10 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
 
         def do_GET(self) -> None:
             if self.path == "/":
-                self._send(HTTPStatus.OK, page.encode(), "text/html; charset=utf-8")
+                body = page.replace("__SETTINGS__", json.dumps(load_settings()))
+                self._send(HTTPStatus.OK, body.encode(), "text/html; charset=utf-8")
+            elif self.path == "/icon.png":
+                self._send(HTTPStatus.OK, icon, "image/png")
             elif self.path == "/api/status":
                 self._json(HTTPStatus.OK, monitor.snapshot())
             elif self.path == "/api/ping":
@@ -139,6 +173,11 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                     add_server(str(body.get("alias", "")).strip(), str(body.get("hostname", "")).strip(),
                                str(body.get("user", "")).strip(), int(body.get("port") or 22),
                                str(body.get("password", "")))
+                elif self.path == "/api/settings":
+                    self._json(HTTPStatus.OK, save_settings(self._body()))
+                    return
+                elif self.path == "/api/order":
+                    reorder_servers([str(a) for a in self._body().get("aliases", [])])
                 elif self.path.startswith("/api/servers/") and self.path.endswith("/retry"):
                     monitor.retry_now(unquote(self.path.removeprefix("/api/servers/").removesuffix("/retry")))
                     self._json(HTTPStatus.OK, {"ok": True})
@@ -189,7 +228,14 @@ def start_server() -> tuple[ThreadingHTTPServer, str]:
 def open_window(url: str) -> None:
     import webview  # imported here so --status and --check work without a GUI toolkit
 
-    webview.create_window("Binjari", url, width=1180, height=820, min_size=(520, 400), text_select=True)
+    # Wide enough for four server cards side by side, but never wider than the screen.
+    try:
+        screen = webview.screens[0]
+    except Exception:  # no screen information on this platform: use the defaults below
+        screen = None
+    width = min(1440, int(screen.width * 0.94)) if screen else 1440
+    height = min(900, int(screen.height * 0.88)) if screen else 900
+    webview.create_window("Binjari", url, width=width, height=height, min_size=(520, 400), text_select=True)
     webview.start(_use_bundle_icon if sys.platform == "darwin" else None)
 
 
