@@ -82,8 +82,8 @@
   .ghost { position: fixed; z-index: 20; pointer-events: none; margin: 0; opacity: .7;
            box-shadow: 0 18px 40px rgba(0,0,0,.22); transform: rotate(1deg); }
   .card.flash { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .alias { font-size: 16px; font-weight: 650; }
-  .addr { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .alias { font-size: 16px; font-weight: 650; white-space: nowrap; }
+  .addr { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
   .card-head .spacer { flex: 1; }
   .menu { position: relative; }
   .menu > button { padding: 2px 8px; border-color: transparent; color: var(--muted); }
@@ -107,20 +107,23 @@
   .gpu-table td { border-top: 1px solid var(--line); padding: 0 12px 0 0; vertical-align: middle; overflow: hidden; }
   .gpu-table td:last-child, .gpu-table th:last-child { padding-right: 0; }
   col.c-idx { width: 40px; }
-  col.c-temp { width: 52px; }
-  col.c-model { width: 16%; }
-  col.c-util { width: 21%; }
+  col.c-temp { width: 46px; }
+  col.c-model { width: 15%; }
+  col.c-util { width: 18%; }
   col.c-spark { width: 15%; }
-  col.c-mem { width: 23%; }
+  col.c-mem { width: 22%; }
   .gpu-table tbody tr { height: 36px; }  /* one fixed height per GPU, so every card lines up */
   .gpu-table tr.pad td { border-top-color: transparent; }
   .idx { display: inline-flex; justify-content: center; align-items: center; width: 26px; height: 22px; border-radius: 6px;
          background: var(--chip); font-weight: 600; font-size: 12px; }
   tr.free .idx { background: var(--free-bg); color: var(--ok); }
   .gname { color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .cellbar { display: flex; align-items: center; gap: 8px; min-width: 0; }
-  .cellbar .bar { flex: 1; min-width: 24px; }
-  .cellbar span { white-space: nowrap; font-size: 12px; min-width: 34px; text-align: right; }
+  /* A GPU's util and memory: the value written inside its bar, so the bar fits even a narrow
+     card. The fill is the traffic-light color, tinted; the text is the same color, deeper. */
+  .meter { position: relative; height: 20px; border-radius: 5px; background: var(--track); overflow: hidden; }
+  .meter i { position: absolute; inset: 0 auto 0 0; background: color-mix(in srgb, var(--c) 42%, transparent); }
+  .meter span { position: relative; display: block; padding: 0 6px; line-height: 20px; font-size: 12px; font-weight: 600;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--c) 78%, var(--text)); }
   svg.spark { display: block; width: 100%; max-width: 120px; height: 22px; }
   .temp.hot { color: var(--hot); font-weight: 600; }
   .users { display: flex; gap: 4px; overflow: hidden; }
@@ -170,17 +173,8 @@
   /* Keyed to the card's own width, so narrow cards in a multi-column grid drop the extras too. */
   @container (max-width: 600px) {
     .hide-sm { display: none; }
-    col.c-util { width: 27%; }
-    col.c-mem { width: 31%; }
-  }
-  /* In a narrow table the bars give way to their numbers, colored the same green, orange, or
-     red, so the user chips keep room. */
-  @container (max-width: 460px) {
-    .cellbar { min-width: 0; }
-    .cellbar .bar { display: none; }
-    .cellbar span { color: var(--c); font-weight: 600; min-width: 0; text-align: left; }
-    col.c-util { width: 17%; }
-    col.c-mem { width: 26%; }
+    col.c-util { width: 22%; }
+    col.c-mem { width: 27%; }
   }
 </style>
 </head>
@@ -250,6 +244,11 @@ const size = (kib) => kib >= 1024 ** 3 ? `${(kib / 1024 ** 3).toFixed(1)} TB` : 
 const color = (f) => f < 0.5 ? "var(--ok)" : f < 0.85 ? "var(--warn)" : "var(--hot)";
 const bar = (f, fill) => { const c = Math.min(Math.max(f, 0), 1); return `<div class="bar"><i style="width:${(c * 100).toFixed(1)}%;background:${fill}"></i></div>`; };
 
+function meter(f, label) {
+  const c = Math.min(Math.max(f, 0), 1);
+  return `<div class="meter" style="--c:${color(c)}"><i style="width:${(c * 100).toFixed(1)}%"></i><span>${label}</span></div>`;
+}
+
 function spark(values) {
   if (!values || values.length < 2) return `<svg class="spark"></svg>`;
   const w = 90, h = 22, n = values.length;
@@ -271,7 +270,7 @@ function card(s) {
       <button class="danger" data-action="remove" data-alias="${esc(s.alias)}">Remove server</button></div></div>`;
   const head = `<div class="card-head" title="Drag to reorder"><span class="grip">⠿</span>
       <span class="dot ${s.error ? "down" : ""}"></span><span class="alias">${esc(s.alias)}</span>
-      <span class="addr">${addr}</span><span class="spacer"></span>${menu}</div>`;
+      <span class="addr" title="${addr}">${addr}</span><span class="spacer"></span>${menu}</div>`;
   if (s.error) return `<section class="card" data-alias="${esc(s.alias)}">${head}<div class="error unreachable"><span>${esc(s.error)}</span>
       <button data-action="retry" data-alias="${esc(s.alias)}">Retry now</button></div></section>`;
 
@@ -289,9 +288,9 @@ function card(s) {
     return `<tr class="${g.free ? "free" : ""}">
       <td><span class="idx">${g.index}</span></td>
       <td class="gname hide-sm">${esc(g.name)}</td>
-      <td><div class="cellbar" style="--c:${color(g.util_pct / 100)}">${bar(g.util_pct / 100, color(g.util_pct / 100))}<span>${g.util_pct}%</span></div></td>
+      <td>${meter(g.util_pct / 100, `${g.util_pct}%`)}</td>
       <td class="hide-sm">${spark(g.util_history)}</td>
-      <td><div class="cellbar" style="--c:${color(g.mem_used_mib / Math.max(g.mem_total_mib, 1))}">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1), color(g.mem_used_mib / Math.max(g.mem_total_mib, 1)))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
+      <td>${meter(g.mem_used_mib / Math.max(g.mem_total_mib, 1), `${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G`)}</td>
       <td class="temp ${g.temp_c >= 80 ? "hot" : ""}">${g.temp_c}°</td>
       <td class="who">${users}</td></tr>`;
   };
