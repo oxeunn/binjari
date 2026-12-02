@@ -108,6 +108,7 @@ class Monitor:
             "interval_s": POLL_INTERVAL_S,
             "error": error,
             "update": update.latest,
+            "update_checking": update.checking,
             "servers": [asdict(st) for st in statuses],
         }
         with self._lock:
@@ -177,6 +178,10 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                                str(body.get("password", "")))
                 elif self.path == "/api/settings":
                     self._json(HTTPStatus.OK, save_settings(self._body()))
+                    return
+                elif self.path == "/api/update/check":
+                    update.check_now()
+                    self._json(HTTPStatus.OK, {"ok": True})
                     return
                 elif self.path == "/api/update/restart":
                     update.restart_now()

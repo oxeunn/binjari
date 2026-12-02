@@ -44,3 +44,31 @@ def test_page_carries_settings_and_icon(isolated):
         server.shutdown()
     assert f"let settings = {json.dumps({'columns': 3})};" in page
     assert icon[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_check_for_updates_needs_the_token_and_wakes_the_checker(isolated, monkeypatch):
+    import urllib.error
+    import urllib.request
+
+    from binjari import update
+    from binjari.app import start_server
+
+    woken = []
+    monkeypatch.setattr(update, "check_now", lambda: woken.append(True))
+    monkeypatch.setattr(update, "start", lambda *a: None)  # no real network in tests
+    server, url = start_server()
+    try:
+        page = urllib.request.urlopen(url).read().decode()
+        token = page.split('const TOKEN = "')[1].split('"')[0]
+        refused = urllib.request.Request(url + "api/update/check", data=b"{}", method="POST")
+        try:
+            urllib.request.urlopen(refused)
+            raise AssertionError("accepted without the token")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403
+        ok = urllib.request.Request(url + "api/update/check", data=b"{}", method="POST", headers={"X-Token": token})
+        assert urllib.request.urlopen(ok).status == 200
+    finally:
+        server.shutdown()
+    assert woken == [True]
+    assert "Binjari <b>" in page and "__VERSION__" not in page

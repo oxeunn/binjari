@@ -121,21 +121,34 @@ def check_once(folder: Path) -> None:
         latest = notice
 
 
+_wake = threading.Event()  # check_now() sets it to skip the rest of the 12-hour wait
+checking = False  # a check is running; the settings panel says "Checking…"
+
+
 def run_forever(folder: Path, on_change) -> None:
-    wait = threading.Event()
+    global checking
     while True:
         before = latest
+        checking = True
+        on_change()
         try:
             check_once(folder)
         except Exception as exc:  # offline, rate-limited, GitHub down: try again later
             logger.info("update check failed: %s", exc)
-        if latest != before:
-            on_change()
-        wait.wait(CHECK_EVERY_S)
+        finally:
+            checking = False
+        on_change()
+        _wake.wait(CHECK_EVERY_S)
+        _wake.clear()
 
 
 def start(folder: Path, on_change) -> None:
     threading.Thread(target=run_forever, args=(folder, on_change), daemon=True).start()
+
+
+def check_now() -> None:
+    """The settings panel's "Check for updates": check at once instead of within 12 hours."""
+    _wake.set()
 
 
 def restart_now() -> None:
