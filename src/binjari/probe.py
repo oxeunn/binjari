@@ -187,6 +187,9 @@ class Prober:
             status = parse_status(server, stdout.read().decode(errors="replace"))
         except (paramiko.SSHException, OSError, EOFError) as exc:
             self._drop(server.alias)
+            # Count from the failure on record now, not the copy read before connecting: a
+            # Retry now in between cleared it, and the backoff must start over.
+            failure = self._failures.get(server.alias)
             count = failure.count + 1 if failure and failure.key == key else 1
             delay = min(RETRY_BASE_S * 2 ** (count - 1), RETRY_MAX_S)
             error = f"{type(exc).__name__}: {exc}"
@@ -216,9 +219,11 @@ class Prober:
         return client
 
     def retry_now(self, alias: str) -> None:
-        """Forget a server's failures so the next poll connects at once."""
+        """Forget a server's failures so the next poll connects at once.
+
+        Leaves the connection alone: a failed server has none (_fetch drops it), and a live one
+        may be in use by a poll on another thread, where closing it would break that poll."""
         self._failures.pop(alias, None)
-        self._drop(alias)
 
     def _drop(self, alias: str) -> None:
         with self._lock:
