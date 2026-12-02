@@ -55,19 +55,12 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.danger { color: var(--hot); }
   button:hover { filter: brightness(.97); }
-  /* Servers sit side by side, --cols to a window (a setting), and more continue to the right.
-     The row is as tall as its tallest card, never taller than the window; a card longer than
-     the window scrolls inside itself. */
-  body { height: 100vh; display: flex; flex-direction: column; }
-  header { flex: none; }
-  main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; padding: 20px 24px 12px; }
-  .strip { --cols: 4; max-height: 100%; min-height: 0; display: flex; align-items: stretch; gap: 18px; overflow-x: auto;
-           padding-bottom: 8px; scroll-snap-type: x proximity; }
-  .strip > .card { flex: 0 0 max(300px, calc((100% - (var(--cols) - 1) * 18px) / var(--cols)));
-                   overflow-y: auto; scroll-snap-align: start; }
-  /* Fade the right edge while more servers wait off to the right; macOS hides idle scrollbars. */
-  .strip.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
-                      mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+  /* --cols cards per row (a setting); more servers wrap onto the next rows and the page scrolls
+     down. Cards in a row share its height. A window too narrow for --cols cards of 300 px
+     gets fewer columns. */
+  main { display: flex; flex-direction: column; gap: 12px; padding: 20px 24px 28px; }
+  .board { --cols: 3; display: grid; gap: 18px;
+           grid-template-columns: repeat(auto-fill, minmax(max(300px, calc((100% - (var(--cols) - 1) * 18px) / var(--cols))), 1fr)); }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
           padding: 16px 18px; min-width: 0; container-type: inline-size; }
   .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
@@ -159,7 +152,7 @@
   <div class="settings" id="settings"><button title="Settings" aria-label="Settings" data-settings><svg width="18" height="18" viewBox="0 0 24 24" fill="none"
       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/>
       <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-    <div class="settings-panel"><h2>Servers per row</h2><div class="segmented" id="cols"></div></div></div>
+    <div class="settings-panel"><h2>Columns</h2><div class="segmented" id="cols"></div></div></div>
   <button class="primary" id="add-btn">+ Add server</button>
 </header>
 <div class="tip" id="tip" role="tooltip"></div>
@@ -298,19 +291,9 @@ function render(data) {
     + (data.update && data.update.version !== dismissedUpdate ? `<div class="update">Binjari ${esc(data.update.version)} is available.
         <a href="${esc(data.update.url)}" target="_blank" rel="noopener">Download</a><span class="spacer"></span>
         <button data-action="dismiss-update" data-version="${esc(data.update.version)}" title="Hide until the next version">×</button></div>` : "");
-  const scroll = document.querySelector(".strip")?.scrollLeft || 0;
-  const cardScroll = Object.fromEntries([...document.querySelectorAll(".card[data-alias]")].map((c) => [c.dataset.alias, c.scrollTop]));
-  $("grid").innerHTML = banner + (servers.length ? `<div class="strip" style="--cols:${settings.columns}">${servers.map(card).join("")}</div>`
+  $("grid").innerHTML = banner + (servers.length ? `<div class="board" style="--cols:${settings.columns}">${servers.map(card).join("")}</div>`
     : `<div class="empty">${data.updated ? "No servers yet. Click “+ Add server”." : "Collecting status…"}</div>`);
-  const strip = document.querySelector(".strip");
-  if (strip) { strip.scrollLeft = scroll; strip.onscroll = markMore; markMore.call(strip); }
-  document.querySelectorAll(".card[data-alias]").forEach((c) => { c.scrollTop = cardScroll[c.dataset.alias] || 0; });
 }
-
-function markMore() {
-  this.classList.toggle("more-right", this.scrollLeft + this.clientWidth < this.scrollWidth - 2);
-}
-window.addEventListener("resize", () => { const s = document.querySelector(".strip"); if (s) markMore.call(s); });
 
 async function refresh() {
   try {
@@ -383,8 +366,8 @@ document.addEventListener("click", async (e) => {
     const columns = Number(action.dataset.n);
     settings = { ...settings, columns };
     drawSettings();
-    const strip = document.querySelector(".strip");
-    if (strip) { strip.style.setProperty("--cols", columns); markMore.call(strip); }
+    const board = document.querySelector(".board");
+    if (board) board.style.setProperty("--cols", columns);
     try { settings = await api("POST", "/api/settings", { columns }); } catch (err) { alert(err.message); }
   } else if (action.dataset.action === "goto") {
     const target = document.querySelector(`.card[data-alias="${CSS.escape(alias)}"]`);

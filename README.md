@@ -28,7 +28,7 @@
 
 ## Features
 
-- **One window for all your servers.** A card per server with CPU load, RAM, disk, and every GPU's utilization, memory, temperature, and the last ten minutes of activity. Servers sit side by side and more continue to the right. Choose two, three (the default), or four per row under the **settings** button, and drag a card by its **⠿** grip to reorder.
+- **One window for all your servers.** A card per server with CPU load, RAM, disk, and every GPU's utilization, memory, temperature, and the last ten minutes of activity. Choose two, three (the default), or four columns under the **settings** button; more servers wrap onto the next rows. Drag a card by its **⠿** grip to reorder.
 - **Who is running what.** Each busy GPU shows a chip per user with the memory they hold. Hover a chip (or click it) to see the full commands they run, such as `python -u -m train --config ~/configs/h64.yaml`; data-loader workers fold into one line.
 - **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`. The header counts them, and clicking the count lists where they are.
 - **Manage servers in the app.** Add, remove, and change passwords from the window. Servers that accept your SSH key need no password.
