@@ -138,7 +138,9 @@
             background: color-mix(in srgb, var(--accent) 12%, var(--card)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); }
   .update a { color: var(--accent); font-weight: 600; }
   .update .spacer { flex: 1; }
-  .update button { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
+  .update button[data-action="dismiss-update"] { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
+  .update button.primary { padding: 3px 10px; font-size: 13px; }
+  .update .muted { color: var(--muted); }
   .empty { text-align: center; color: var(--muted); padding: 60px 0; }
   dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); padding: 20px 22px;
            width: min(420px, calc(100vw - 32px)); }
@@ -308,6 +310,21 @@ function tipFor(alias, g, u) {
   return key;
 }
 
+// The new-version notice. An installed app downloads the update itself and offers a restart;
+// otherwise (running from source, or no write access) it links to the release page.
+function updateNotice(u) {
+  if (!u || u.version === dismissedUpdate) return "";
+  const v = esc(u.version), link = `<a href="${esc(u.url)}" target="_blank" rel="noopener">Download</a>`;
+  const close = `<button data-action="dismiss-update" data-version="${v}" title="Hide until the next version">×</button>`;
+  const body = {
+    downloading: `Downloading Binjari ${v}…`,
+    ready: `Binjari ${v} is ready. <button class="primary" data-action="restart-update">Restart to update</button>
+            <span class="muted">or it installs when you quit</span>`,
+    failed: `Binjari ${v} is available, but it could not download (${esc(u.error || "unknown error")}). ${link}`,
+  }[u.status] || `Binjari ${v} is available. ${link}`;
+  return `<div class="update">${body}<span class="spacer"></span>${u.status === "downloading" || u.status === "ready" ? "" : close}</div>`;
+}
+
 function render(data) {
   const servers = data.servers || [];
   const gpus = servers.flatMap((s) => s.gpus);
@@ -322,9 +339,7 @@ function render(data) {
     <span class="free-menu ${freeOpen}"><button class="pill free" data-free title="Where the free GPUs are"><b>${free}</b> free ▾</button>
       <div class="free-list">${freeList}</div></span>`;
   const banner = (data.error ? `<div class="error banner">${esc(data.error)}</div>` : "")
-    + (data.update && data.update.version !== dismissedUpdate ? `<div class="update">Binjari ${esc(data.update.version)} is available.
-        <a href="${esc(data.update.url)}" target="_blank" rel="noopener">Download</a><span class="spacer"></span>
-        <button data-action="dismiss-update" data-version="${esc(data.update.version)}" title="Hide until the next version">×</button></div>` : "");
+    + updateNotice(data.update);
   $("grid").innerHTML = banner + (servers.length ? `<div class="board" style="--cols:${settings.columns}">${servers.map(card).join("")}</div>`
     : `<div class="empty">${data.updated ? "No servers yet. Click “+ Add server”." : "Collecting status…"}</div>`);
 }
@@ -393,7 +408,11 @@ document.addEventListener("click", async (e) => {
   const action = e.target.closest("[data-action]");
   if (!action) return;
   const alias = action.dataset.alias;
-  if (action.dataset.action === "dismiss-update") {
+  if (action.dataset.action === "restart-update") {
+    action.disabled = true; action.textContent = "Restarting…";
+    try { await api("POST", "/api/update/restart"); }
+    catch (err) { alert(err.message); action.disabled = false; action.textContent = "Restart to update"; }
+  } else if (action.dataset.action === "dismiss-update") {
     dismissedUpdate = action.dataset.version;
     lastJson = ""; refresh();
   } else if (action.dataset.action === "columns") {

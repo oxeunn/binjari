@@ -77,4 +77,4 @@ Revert with `git checkout -- src/binjari/probe.py` and confirm the run is back t
 | P3 | `src/binjari/probe.py`: `Prober._fetch` (count read in the `except` block), `Prober.retry_now`; `src/binjari/app.py`: `Monitor.retry_now` |
 | P4 | `src/binjari/probe.py`: `Prober._fetch` (except clause), `Prober.retry_now`, `Prober._drop`, `Prober.poll` |
 
-**Sync commit: `12a3b15`.** At this commit the script describes the code above. Before trusting a pass, run `git log --oneline 12a3b15..HEAD -- src/binjari/probe.py src/binjari/app.py`. If it lists commits, read their diffs against the table, update the script if the covered code changed, rerun, and only then move the sync commit here to the new `HEAD`.
+**Sync commit: `65b9e00`.** At this commit the script describes the code above. Before trusting a pass, run `git log --oneline 65b9e00..HEAD -- src/binjari/probe.py src/binjari/app.py`. If it lists commits, read their diffs against the table, update the script if the covered code changed, rerun, and only then move the sync commit here to the new `HEAD`.

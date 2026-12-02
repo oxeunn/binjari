@@ -52,3 +52,12 @@ Name: "{autodesktop}\Binjari"; Filename: "{app}\Binjari.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\Binjari.exe"; Description: "{cm:LaunchProgram,Binjari}"; Flags: nowait postinstall skipifsilent
+; The app's own updater runs this installer silently with /RELAUNCH=1 when the user chose
+; "Restart to update", and /RELAUNCH=0 when the update installs as the app quits.
+Filename: "{app}\Binjari.exe"; Flags: nowait; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;

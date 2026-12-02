@@ -178,6 +178,10 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                 elif self.path == "/api/settings":
                     self._json(HTTPStatus.OK, save_settings(self._body()))
                     return
+                elif self.path == "/api/update/restart":
+                    update.restart_now()
+                    self._json(HTTPStatus.OK, {"ok": True})
+                    return
                 elif self.path == "/api/order":
                     reorder_servers([str(a) for a in self._body().get("aliases", [])])
                 elif self.path.startswith("/api/servers/") and self.path.endswith("/retry"):
@@ -192,7 +196,7 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
                 else:
                     self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
                     return
-            except (InventoryError, ValueError) as exc:
+            except (InventoryError, ValueError, RuntimeError) as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
                 return
             monitor.refresh_soon()
@@ -220,7 +224,7 @@ def start_server() -> tuple[ThreadingHTTPServer, str]:
     """Serve the dashboard on a free port in background threads; return the server and its URL."""
     monitor = Monitor()
     threading.Thread(target=monitor.run_forever, daemon=True).start()
-    update.start(monitor.refresh_soon)
+    update.start(data_dir() / "updates", monitor.refresh_soon)
     server = ThreadingHTTPServer((HOST, 0), make_handler(monitor, secrets.token_urlsafe(24)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://{HOST}:{server.server_address[1]}/"
@@ -238,7 +242,8 @@ def open_window(url: str) -> None:
         screen = None
     width = min(1440, int(screen.width * 0.94)) if screen else 1440
     height = min(900, int(screen.height * 0.88)) if screen else 900
-    webview.create_window("Binjari", url, width=width, height=height, min_size=(520, 400), text_select=True)
+    window = webview.create_window("Binjari", url, width=width, height=height, min_size=(520, 400), text_select=True)
+    update.close_window = window.destroy
     webview.start(_use_bundle_icon if sys.platform == "darwin" else None)
 
 
@@ -321,4 +326,5 @@ def main(argv: list[str] | None = None) -> int:
         raise
     finally:
         server.shutdown()
+        update.apply_if_ready()  # a downloaded update installs as the app quits
     return 0

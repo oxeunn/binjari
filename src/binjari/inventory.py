@@ -126,6 +126,8 @@ def _delete(account: str) -> None:
 def load_passwords(aliases: list[str]) -> dict[str, str]:
     """Passwords for these aliases. Raises KeychainUnavailable while the keychain is refused."""
     global _cache, _refusal
+    if not aliases:
+        return {}  # nothing to look up, so no keychain prompt before the first server is added
     with _lock:
         if _refusal:
             raise KeychainUnavailable(_refusal)
