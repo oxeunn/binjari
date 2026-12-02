@@ -9,9 +9,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
+import logging
+
 import paramiko
 
 from binjari.inventory import Server
+
+log = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT_S = 8
 COMMAND_TIMEOUT_S = 30
@@ -116,8 +120,13 @@ def parse_status(server: Server, output: str) -> Status:
             GpuProcess(pid=_int(pid), mem_mib=_int(mem), command=_short_command(command, user)))
 
     gpus = []
+    notes = []  # nvidia-smi prints a sentence instead of rows when it cannot reach the driver
     for line in sections.get("GPU", []):
-        index, uuid, name, util, used, total, temp = [f.strip() for f in line.split(",")]
+        fields = [f.strip() for f in line.split(",")]
+        if len(fields) != 7 or not fields[0].isdigit():
+            notes.append(line)
+            continue
+        index, uuid, name, util, used, total, temp = fields
         users = sorted((GpuUser(u, sum(p.mem_mib for p in procs), tuple(sorted(procs, key=lambda p: -p.mem_mib)))
                         for u, procs in usage.get(uuid, {}).items()), key=lambda g: -g.mem_mib)
         users = [u for u in users if u.mem_mib >= MIN_USER_MIB]
@@ -134,6 +143,7 @@ def parse_status(server: Server, output: str) -> Status:
     return Status(
         alias=server.alias, hostname=server.hostname, user=server.user, port=server.port,
         fetched_at=datetime.now().isoformat(timespec="seconds"),
+        error=f"nvidia-smi: {notes[0]}" if notes and not gpus else None,
         gpus=tuple(gpus), load1=float(load1), cores=_int(cores),
         mem_total_mib=_int(mem_total), mem_avail_mib=_int(mem_avail),
         disk_total_kib=_int(disk_total), disk_free_kib=_int(disk_free),
@@ -195,6 +205,9 @@ class Prober:
             error = f"{type(exc).__name__}: {exc}"
             self._failures[server.alias] = _Failure(key, count, time.monotonic() + delay, error)
             return error_status(server, f"Unreachable: {error} (next retry in {delay}s)")
+        except Exception as exc:  # odd output from one server must not stop the others' polls
+            log.exception("reading %s failed", server.alias)
+            return error_status(server, f"Could not read status: {type(exc).__name__}: {exc}")
         self._failures.pop(server.alias, None)
         return status
 

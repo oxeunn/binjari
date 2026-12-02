@@ -44,3 +44,34 @@ def test_unknown_owner_and_tiny_users():
 def test_system_numbers():
     status = parse_status(SERVER, OUTPUT)
     assert (status.load1, status.cores, status.mem_total_mib, status.disk_free_kib) == (1.5, 32, 100, 500)
+
+
+def test_nvidia_smi_message_becomes_the_card_error():
+    output = OUTPUT.replace(OUTPUT.split("##APPS")[0], "##GPU\nNo devices were found\n")
+    status = parse_status(SERVER, output)
+    assert status.gpus == ()
+    assert status.error == "nvidia-smi: No devices were found"
+
+
+def test_bad_output_from_one_server_does_not_stop_the_poll(monkeypatch):
+    from binjari import probe
+
+    other = Server("lab2", "192.0.2.11", "alice", 22)
+    prober = probe.Prober()
+    def fake_parse(server, _out):
+        if server.alias == "lab1":
+            raise ValueError("boom")
+        return probe.error_status(server, "ok")
+
+    class Client:
+        def exec_command(self, *a, **k):
+            class Out:
+                def read(self):
+                    return b""
+            return None, Out(), None
+
+    monkeypatch.setattr(prober, "_client", lambda *a: Client())
+    monkeypatch.setattr(probe, "parse_status", fake_parse)
+    statuses = {s.alias: s for s in prober.poll([SERVER, other], {})}
+    assert statuses["lab1"].error.startswith("Could not read status: ValueError")
+    assert statuses["lab2"].error == "ok"
