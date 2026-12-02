@@ -75,4 +75,4 @@ Read every result with the pstack `/statechart` skill: it turns each invariant v
 | `Poll` | `app.Monitor.poll_once` → `inventory.load_servers`; consequence in `probe.Prober._forget` |
 | concurrency | `app.start_server`: `ThreadingHTTPServer`, `Monitor.run_forever` thread |
 
-**Sync commit: `3db1e9f`.** At this commit the model describes the code above. Before trusting a result, run `git log --oneline 3db1e9f..HEAD -- src/binjari/inventory.py src/binjari/app.py src/binjari/probe.py`; read any listed diffs against this table, update the model if a covered step changed, rerun, and only then move the sync commit to the new `HEAD`.
+**Sync commit: `91aa62b`.** At this commit the model describes the code above. Before trusting a result, run `git log --oneline 91aa62b..HEAD -- src/binjari/inventory.py src/binjari/app.py src/binjari/probe.py`; read any listed diffs against this table, update the model if a covered step changed, rerun, and only then move the sync commit to the new `HEAD`.
