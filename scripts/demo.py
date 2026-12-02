@@ -70,6 +70,10 @@ SERVERS = [
         gpu(0, "RTX A6000", 48, 64, [("grace", 22, "python train_seg.py --epochs 80")], 91, 0.7),
         gpu(1, "RTX A6000", 48, 35),
     ], 6, 32, 80, 256, 0.4, 1.8),
+    server("lab-rtx", "192.0.2.15", "alice", [
+        gpu(i, "RTX 4090", 24, 40 + 3 * i, [("heidi", 18, f"python sweep.py --lr 3e-4 --seed {i}")] if i < 4 else [], 70 + 5 * i if i < 4 else 0, i * 0.5)
+        for i in range(6)
+    ], 22, 48, 150, 512, 0.7, 1.8),
     server("lab-v100", "192.0.2.14", "alice", [
         gpu(i, "V100 32GB", 32, 33 + i) for i in range(4)
     ], 1, 40, 40, 384, 2.2, 3.6),

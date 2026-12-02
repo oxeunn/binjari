@@ -56,11 +56,13 @@
   button.danger { color: var(--hot); }
   button:hover { filter: brightness(.97); }
   /* --cols cards per row (a setting); more servers wrap onto the next rows and the page scrolls
-     down. Cards in a row share its height. A window too narrow for --cols cards of 300 px
-     gets fewer columns. */
+     down. Every card is as tall as one with four GPUs: fewer GPUs leave empty rows, and a server
+     with more takes a wider card with its GPUs four to a column. All rows share one height
+     (1fr), so error cards match too. A window too narrow for --cols cards of 300 px gets fewer. */
   main { display: flex; flex-direction: column; gap: 12px; padding: 20px 24px 28px; }
-  .board { --cols: 3; display: grid; gap: 18px;
+  .board { --cols: 3; display: grid; gap: 18px; grid-auto-rows: 1fr;
            grid-template-columns: repeat(auto-fill, minmax(max(300px, calc((100% - (var(--cols) - 1) * 18px) / var(--cols))), 1fr)); }
+  .gpu-cols { display: grid; gap: 24px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow);
           padding: 16px 18px; min-width: 0; container-type: inline-size; }
   .card-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
@@ -85,7 +87,10 @@
   .bar > i { display: block; height: 100%; border-radius: 3px; transition: width .4s; }
   .gpu-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
   .gpu-table th { text-align: left; font-weight: 500; font-size: 12px; color: var(--muted); padding: 0 8px 6px 0; }
-  .gpu-table td { border-top: 1px solid var(--line); padding: 8px 8px 8px 0; vertical-align: middle; }
+  .gpu-table td { border-top: 1px solid var(--line); padding: 0 8px 0 0; vertical-align: middle; }
+  .gpu-table tbody tr { height: 36px; }  /* one fixed height per GPU, so every card lines up */
+  .gpu-table tr.pad td { border-top-color: transparent; }
+  .gpu-table td.who { width: 100%; max-width: 0; }  /* users take the rest; extra chips are cut, not wrapped */
   .idx { display: inline-flex; justify-content: center; align-items: center; width: 26px; height: 22px; border-radius: 6px;
          background: var(--chip); font-weight: 600; font-size: 12px; }
   tr.free .idx { background: var(--free-bg); color: var(--ok); }
@@ -95,7 +100,7 @@
   .cellbar span { white-space: nowrap; font-size: 12px; min-width: 34px; text-align: right; }
   svg.spark { display: block; width: 90px; height: 22px; }
   .temp.hot { color: var(--hot); font-weight: 600; }
-  .users { display: flex; flex-wrap: wrap; gap: 4px; }
+  .users { display: flex; gap: 4px; overflow: hidden; }
   .chip { background: var(--chip); border-radius: 6px; padding: 1px 7px; font-size: 12px; white-space: nowrap; }
   .chip small { color: var(--muted); }
   .chip[data-tip] { cursor: pointer; }
@@ -197,6 +202,7 @@
 const TOKEN = "__TOKEN__";
 let settings = __SETTINGS__;
 let dismissedUpdate = "";
+const GPUS_PER_COLUMN = 4;
 const CLIENT_REFRESH_MS = 3000;
 const $ = (id) => document.getElementById(id);
 let lastJson = "";
@@ -240,7 +246,7 @@ function card(s) {
       ${metric("Disk free", size(s.disk_free_kib), diskUsed / Math.max(s.disk_total_kib, 1), `${size(s.disk_free_kib)} free of ${size(s.disk_total_kib)} (home)`)}</div>`;
   if (!s.gpus.length) return `<section class="card" data-alias="${esc(s.alias)}">${head}${sys}<div class="hint">No NVIDIA GPU found.</div></section>`;
 
-  const rows = s.gpus.map((g) => {
+  const row = (g) => {
     const users = g.free ? `<span class="free-tag">free</span>`
       : `<div class="users">${g.users.map((u) => `<span class="chip" tabindex="0" data-tip="${esc(tipFor(s.alias, g, u))}">${esc(u.user)}
           <small>${gb(u.mem_mib)}G${u.processes.length > 1 ? " ×" + u.processes.length : ""}</small></span>`).join("") || `<span class="chip">in use</span>`}</div>`;
@@ -251,11 +257,20 @@ function card(s) {
       <td class="hide-sm">${spark(g.util_history)}</td>
       <td><div class="cellbar">${bar(g.mem_used_mib / Math.max(g.mem_total_mib, 1), color(g.mem_used_mib / Math.max(g.mem_total_mib, 1)))}<span>${gb(g.mem_used_mib)}/${gb(g.mem_total_mib)}G</span></div></td>
       <td class="temp ${g.temp_c >= 80 ? "hot" : ""}">${g.temp_c}°</td>
-      <td>${users}</td></tr>`;
+      <td class="who">${users}</td></tr>`;
+  };
+  // Four GPUs to a column; a server with more spans that many board columns (at most --cols).
+  const span = Math.max(1, Math.min(Math.ceil(s.gpus.length / GPUS_PER_COLUMN), settings.columns));
+  const perColumn = Math.max(GPUS_PER_COLUMN, Math.ceil(s.gpus.length / span));
+  const tables = Array.from({ length: span }, (_, i) => {
+    const gpus = s.gpus.slice(i * perColumn, (i + 1) * perColumn);
+    const pad = `<tr class="pad"><td colspan="7"></td></tr>`.repeat(perColumn - gpus.length);
+    return `<table class="gpu-table"><thead><tr><th>GPU</th><th class="hide-sm">Model</th><th>Util</th>
+      <th class="hide-sm">Last 10 min</th><th>Memory</th><th>Temp</th><th>Users</th></tr></thead>
+      <tbody>${gpus.map(row).join("")}${pad}</tbody></table>`;
   }).join("");
-  return `<section class="card" data-alias="${esc(s.alias)}">${head}${sys}<table class="gpu-table"><thead><tr>
-      <th>GPU</th><th class="hide-sm">Model</th><th>Util</th><th class="hide-sm">Last 10 min</th><th>Memory</th><th>Temp</th><th>Users</th>
-    </tr></thead><tbody>${rows}</tbody></table></section>`;
+  return `<section class="card" data-alias="${esc(s.alias)}" style="grid-column: span ${span}">${head}${sys}
+    <div class="gpu-cols" style="grid-template-columns: repeat(${span}, minmax(0, 1fr))">${tables}</div></section>`;
 }
 
 // What a user runs on a GPU, one line per distinct command (multi-GPU jobs repeat the same
@@ -388,10 +403,11 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-// Command tooltips: hover a user chip (or click it, or focus it with Tab) to see what runs.
-// The tooltip stays while the pointer is over it, so a command can be selected and copied.
+// Command tooltips: hover a user chip to see what runs (or reach it with Tab). It stays while
+// the pointer is on the chip or the tooltip, so a command can be selected and copied, and
+// closes shortly after the pointer leaves both. It opens to the right of the chip's start.
 const tipEl = $("tip");
-let tipTimer = null, tipPinned = false;
+let tipTimer = null;
 function showTip(chip) {
   const html = tips.get(chip.dataset.tip);
   if (!html) return;
@@ -399,29 +415,30 @@ function showTip(chip) {
   tipEl.innerHTML = html;
   tipEl.classList.add("show");
   const r = chip.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
-  tipEl.style.left = `${Math.max(12, Math.min(r.right - w, innerWidth - w - 12))}px`;
+  tipEl.style.left = `${Math.max(12, Math.min(r.left, innerWidth - w - 12))}px`;
   tipEl.style.top = `${r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6}px`;
 }
 function hideTip(now = false) {
   clearTimeout(tipTimer);
-  const hide = () => { tipEl.classList.remove("show"); tipPinned = false; };
-  now ? hide() : (tipTimer = setTimeout(() => { if (!tipPinned) hide(); }, 200));
+  if (now) tipEl.classList.remove("show");
+  else tipTimer = setTimeout(() => tipEl.classList.remove("show"), 150);
 }
 document.addEventListener("mouseover", (e) => {
   const chip = e.target.closest("[data-tip]");
-  if (chip && !tipPinned) showTip(chip);
+  if (chip) showTip(chip);
   else if (e.target.closest("#tip")) clearTimeout(tipTimer);
 });
-document.addEventListener("mouseout", (e) => { if (e.target.closest("[data-tip], #tip")) hideTip(); });
-document.addEventListener("focusin", (e) => { const chip = e.target.closest("[data-tip]"); if (chip) showTip(chip); });
-document.addEventListener("focusout", (e) => { if (e.target.closest("[data-tip]")) hideTip(); });
-document.addEventListener("click", (e) => {
-  const chip = e.target.closest("[data-tip]");
-  if (chip) { showTip(chip); tipPinned = true; }
-  else if (!e.target.closest("#tip")) hideTip(true);
+document.addEventListener("mouseout", (e) => {
+  const from = e.target.closest("[data-tip], #tip"), to = e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("[data-tip], #tip");
+  if (from && from !== to) hideTip();
 });
+document.addEventListener("focusin", (e) => {
+  const chip = e.target.closest("[data-tip]");
+  if (chip && chip.matches(":focus-visible")) showTip(chip);  // keyboard only; a mouse click does not pin it
+});
+document.addEventListener("focusout", (e) => { if (e.target.closest("[data-tip]")) hideTip(true); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(true); });
-document.addEventListener("scroll", () => { if (!tipPinned) hideTip(true); }, true);
+document.addEventListener("scroll", () => hideTip(true), true);
 
 // Drag a card by its ⠿ grip to reorder; the new order is saved to ssh_config on drop.
 let dragAlias = null;
