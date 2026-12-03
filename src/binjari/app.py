@@ -25,6 +25,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Callable
 from urllib.parse import unquote
 
 from binjari import __version__, sshkey, update, widget
@@ -304,7 +305,7 @@ def start_server() -> tuple[ThreadingHTTPServer, Monitor, str]:
     return server, monitor, url
 
 
-def open_window(url: str) -> None:
+def open_window(url: str, quit: Callable[[], None]) -> None:
     import webview  # imported here so --status and --check work without a GUI toolkit
 
     # Wide enough for four server cards side by side, but never wider than the screen.
@@ -316,7 +317,42 @@ def open_window(url: str) -> None:
     height = min(900, int(screen.height * 0.88)) if screen else 900
     window = webview.create_window("Binjari", url, width=width, height=height, min_size=(520, 400), text_select=True)
     update.close_window = window.destroy
+    if sys.platform == "darwin":
+        _keep_running_when_closed(window, quit)
     webview.start(_use_bundle_icon if sys.platform == "darwin" else None)
+
+
+def _keep_running_when_closed(window, quit: Callable[[], None]) -> None:
+    """On macOS, closing the window only hides it, so the widget stays current; the Dock icon shows
+    it again and Quit (Cmd+Q) quits. pywebview reports both closing and quitting as `closing`, so a
+    quit is marked first, in the app delegate. Quitting ends the process inside AppKit, before
+    webview.start() returns, so `quit` runs there too."""
+    import objc
+    from webview.platforms.cocoa import BrowserView
+
+    quitting = threading.Event()
+
+    class BinjariAppDelegate(BrowserView.AppDelegate):
+        def applicationShouldTerminate_(self, app):
+            quitting.set()
+            return objc.super(BinjariAppDelegate, self).applicationShouldTerminate_(app)
+
+        def applicationWillTerminate_(self, notification):
+            quit()
+
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+            window.show()
+            return True
+
+    BrowserView.AppDelegate = BinjariAppDelegate
+
+    def closing():
+        if quitting.is_set():
+            return None
+        window.hide()
+        return False  # cancels the close
+
+    window.events.closing += closing
 
 
 def _use_bundle_icon() -> None:
@@ -385,19 +421,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         return check()
     server, monitor, url = start_server()
+    quitting = threading.Lock()
+
+    def quit() -> None:
+        if not quitting.acquire(blocking=False):
+            return  # already ran: on macOS both AppKit and the finally below call this
+        server.shutdown()
+        monitor.publish_widget(running=False)  # the widget says Binjari is off rather than show old GPUs as live
+        update.apply_if_ready()  # a downloaded update installs as the app quits
+
     try:
         if args.no_window:
             print(url, flush=True)
             threading.Event().wait()
         else:
-            open_window(url)
+            open_window(url, quit)
     except KeyboardInterrupt:
         pass
     except Exception:
         logger.exception("the window failed")
         raise
     finally:
-        server.shutdown()
-        monitor.publish_widget(running=False)  # the widget says Binjari is off rather than show old GPUs as live
-        update.apply_if_ready()  # a downloaded update installs as the app quits
+        quit()
     return 0
