@@ -84,4 +84,4 @@ Revert with `git checkout -- src/binjari/probe.py` and confirm the run is back t
 | P4 | `src/binjari/probe.py`: `Prober._fetch` (except clause), `Prober.retry_now`, `Prober._drop`, `Prober.poll` |
 | P5 | `src/binjari/probe.py`: `Prober.network_changed`, `Prober._still_counts`, `Prober._client` (`conn.network`), `_Failure.network`, `_Failure.refused`; `src/binjari/app.py`: `Monitor.check_network` |
 
-**Sync commit: `37cfdd3`.** At this commit the script describes the code above. Before trusting a pass, run `git log --oneline 37cfdd3..HEAD -- src/binjari/probe.py src/binjari/app.py`. If it lists commits, read their diffs against the table, update the script if the covered code changed, rerun, and only then move the sync commit here to the new `HEAD`.
+**Sync commit: `a2e7c27`.** At this commit the script describes the code above. Before trusting a pass, run `git log --oneline a2e7c27..HEAD -- src/binjari/probe.py src/binjari/app.py`. If it lists commits, read their diffs against the table, update the script if the covered code changed, rerun, and only then move the sync commit here to the new `HEAD`.
