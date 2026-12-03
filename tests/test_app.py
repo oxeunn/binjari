@@ -206,3 +206,19 @@ def test_network_fingerprint_is_the_route_to_each_server():
 
     assert network_fingerprint([Server("here", "127.0.0.1", "a", 22)]) == {"127.0.0.1"}
     assert network_fingerprint([Server("nowhere", "no-such-host.invalid", "a", 22)]) == {None}
+
+
+def test_quitting_before_the_first_poll_keeps_the_servers_the_widget_shows(isolated, monkeypatch):
+    import json
+
+    from binjari import widget
+
+    monkeypatch.setattr(widget, "_shown", None)
+    monkeypatch.setattr(widget, "reload_widgets", lambda: None)
+    shown = [{"alias": "lab1", "down": False, "gpus": [{"free": True, "util": 0, "users": []}]}]
+    widget.path().write_text(json.dumps({"updated": "2026-12-03T13:00:00+09:00", "running": True, "servers": shown}))
+
+    Monitor().publish_widget(running=False)  # the keychain prompt was still open when the user quit
+
+    data = json.loads(widget.path().read_text())
+    assert data["servers"] == shown and not data["running"]

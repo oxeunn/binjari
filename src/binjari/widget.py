@@ -28,14 +28,17 @@ def path() -> Path:
 
 
 def payload(snapshot: dict, running: bool = True) -> dict:
-    return {
-        "updated": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "running": running,
-        "servers": [{"alias": s["alias"], "down": bool(s["error"]),
-                     "gpus": [{"free": g["free"], "util": g["util_pct"], "users": [u["user"] for u in g["users"]]}
-                              for g in s["gpus"]]}
-                    for s in snapshot["servers"]],
-    }
+    if snapshot["updated"] is None:  # quit before the first poll: keep the servers the widget shows
+        try:
+            servers = json.loads(path().read_text(encoding="utf-8"))["servers"]
+        except (OSError, ValueError, KeyError):
+            servers = []
+    else:
+        servers = [{"alias": s["alias"], "down": bool(s["error"]),
+                    "gpus": [{"free": g["free"], "util": g["util_pct"], "users": [u["user"] for u in g["users"]]}
+                             for g in s["gpus"]]}
+                   for s in snapshot["servers"]]
+    return {"updated": datetime.now().astimezone().isoformat(timespec="seconds"), "running": running, "servers": servers}
 
 
 def publish(snapshot: dict, running: bool = True) -> None:
