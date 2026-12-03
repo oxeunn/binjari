@@ -13,9 +13,11 @@ import json
 import logging
 import os
 import secrets
+import socket
 import ssl
 import sys
 import threading
+import time
 import urllib.request
 from dataclasses import asdict
 from datetime import datetime
@@ -25,7 +27,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import unquote
 
-from binjari import __version__, sshkey, update
+from binjari import __version__, sshkey, update, widget
 from binjari.inventory import (InventoryError, KeychainUnavailable, add_server, data_dir, ensure_config,
                                load_passwords, load_servers, remove_server, reorder_servers, retry_keychain,
                                update_server, validate_target)
@@ -33,6 +35,7 @@ from binjari.probe import Prober, Status, error_status
 
 HOST = "127.0.0.1"
 POLL_INTERVAL_S = 10
+NETWORK_CHECK_S = 5
 PAGE = Path(__file__).with_name("dashboard.html")
 ICON = Path(__file__).with_name("icon.png")
 DEFAULT_SETTINGS = {"columns": 3}
@@ -62,6 +65,22 @@ logger = logging.getLogger("binjari")
 logging.getLogger("paramiko").setLevel(logging.WARNING)
 
 
+def network_fingerprint(servers: list) -> frozenset:
+    """The local addresses this computer would use to reach the servers. They change when Wi-Fi
+    switches, a VPN connects or drops, or the network goes away. Sends nothing: connecting a UDP
+    socket only picks the route."""
+    addresses = set()
+    for server in servers:
+        try:
+            family, _, _, _, address = socket.getaddrinfo(server.hostname, server.port, type=socket.SOCK_DGRAM)[0]
+            with socket.socket(family, socket.SOCK_DGRAM) as sock:
+                sock.connect(address)
+                addresses.add(sock.getsockname()[0])
+        except OSError:
+            addresses.add(None)  # no route or no name: also a state the network can change from
+    return frozenset(addresses)
+
+
 class Monitor:
     """Polls every server on a background thread and keeps the latest snapshot."""
 
@@ -70,6 +89,7 @@ class Monitor:
         self._wake = threading.Event()
         self._lock = threading.Lock()
         self._snapshot: dict = {"updated": None, "error": None, "servers": []}
+        self._network: frozenset | None = None
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -115,12 +135,37 @@ class Monitor:
             self._snapshot = snapshot
         return snapshot
 
+    def check_network(self, slept: bool) -> None:
+        """After a network change or sleep, open fresh connections and retry failed servers now."""
+        try:
+            network = network_fingerprint(load_servers())
+        except (InventoryError, OSError):
+            return
+        if self._network is not None and (network != self._network or slept):
+            logger.info("network changed%s; reconnecting", " (woke from sleep)" if slept else "")
+            self._prober.network_changed()
+            self.refresh_soon()
+        self._network = network
+
+    def watch_network(self) -> None:
+        while True:
+            before = time.time()  # wall clock: it keeps counting while the computer sleeps
+            time.sleep(NETWORK_CHECK_S)
+            self.check_network(slept=time.time() - before > NETWORK_CHECK_S + 30)
+
+    def publish_widget(self, running: bool = True) -> None:
+        try:
+            widget.publish(self.snapshot(), running)
+        except Exception:  # the window matters more than the widget
+            logger.exception("could not update the widget")
+
     def run_forever(self) -> None:
         while True:
             try:
                 self.poll_once()
             except Exception:  # keep the dashboard alive; the next poll may succeed
                 logger.exception("poll failed")
+            self.publish_widget()
             self._wake.wait(POLL_INTERVAL_S)
             self._wake.clear()
 
@@ -246,16 +291,17 @@ def make_handler(monitor: Monitor, token: str) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
-def start_server() -> tuple[ThreadingHTTPServer, str]:
-    """Serve the dashboard on a free port in background threads; return the server and its URL."""
+def start_server() -> tuple[ThreadingHTTPServer, Monitor, str]:
+    """Serve the dashboard on a free port in background threads; return the server, the poller, and the URL."""
     monitor = Monitor()
     threading.Thread(target=monitor.run_forever, daemon=True).start()
+    threading.Thread(target=monitor.watch_network, daemon=True).start()
     update.start(data_dir() / "updates", monitor.refresh_soon)
     server = ThreadingHTTPServer((HOST, 0), make_handler(monitor, secrets.token_urlsafe(24)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://{HOST}:{server.server_address[1]}/"
     logger.info("binjari %s serving on %s, data in %s", __version__, url, data_dir())
-    return server, url
+    return server, monitor, url
 
 
 def open_window(url: str) -> None:
@@ -291,7 +337,7 @@ def check() -> int:
     """Smoke test for packaged builds: the page and the status endpoint answer."""
     import webview  # noqa: F401  # the window toolkit must be bundled too
 
-    server, url = start_server()
+    server, _, url = start_server()
     with urllib.request.urlopen(url, timeout=10) as resp:
         page = resp.read().decode()
     with urllib.request.urlopen(url + "api/status", timeout=10) as resp:
@@ -338,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.check:
         return check()
-    server, url = start_server()
+    server, monitor, url = start_server()
     try:
         if args.no_window:
             print(url, flush=True)
@@ -352,5 +398,6 @@ def main(argv: list[str] | None = None) -> int:
         raise
     finally:
         server.shutdown()
+        monitor.publish_widget(running=False)  # the widget says Binjari is off rather than show old GPUs as live
         update.apply_if_ready()  # a downloaded update installs as the app quits
     return 0

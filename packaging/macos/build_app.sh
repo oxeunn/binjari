@@ -3,8 +3,7 @@
 #
 #     packaging/macos/build_app.sh
 #
-# Needs uv. With Xcode installed (as on GitHub's macOS runners) the macOS 26+ icon is
-# compiled from AppIcon.icon; otherwise the app keeps the classic AppIcon.icns.
+# Needs uv and Xcode (as on GitHub's macOS runners), for the widget and the macOS 26+ icon.
 set -euo pipefail
 here="${0:A:h}"
 root="${here:h:h}"
@@ -26,10 +25,11 @@ if xcrun --find actool >/dev/null 2>&1; then
   fi
 fi
 
-# Ad-hoc signature (no Apple Developer ID): valid, so macOS offers "Open Anyway" instead of "damaged".
-codesign --force --deep --sign - "$app"
-codesign --verify --deep --strict "$app"
-"$app/Contents/MacOS/Binjari" --check
+# Adds the widget, then signs ad hoc (no Apple Developer ID): valid, so macOS offers "Open Anyway"
+# instead of "damaged".
+"$here/widget/build_widget.sh" "$app" "$version"
+# In an empty data folder: never the real server list, its keychain passwords, or the widget's file.
+BINJARI_HOME="$(mktemp -d)" "$app/Contents/MacOS/Binjari" --check
 
 rm -f dist/Binjari.dmg
 uv run --group build dmgbuild -s "$here/dmg_settings.py" -D app="$app" -D icon="$here/AppIcon.icns" Binjari dist/Binjari.dmg

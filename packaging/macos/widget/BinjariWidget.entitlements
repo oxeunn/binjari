@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.app-sandbox</key><true/>
+	<!-- The widget reads this one file from the app's data folder, which also holds the server
+	     list and Binjari's SSH key; it gets no access to those. -->
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+	<array><string>/Library/Application Support/Binjari/widget.json</string></array>
+</dict>
+</plist>

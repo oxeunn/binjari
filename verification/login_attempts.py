@@ -7,12 +7,14 @@ Runs the real Prober (binjari/probe.py) against a fake paramiko client and a fak
 Binjari's own key present in a throwaway data folder, over every combination of:
 
   * the failure Prober remembers before the poll: none, or a failure with the same server
-    settings at count 1, 2 or 4 whose backoff is still running, or count 1 whose backoff ended;
+    settings at count 1, 2 or 4 whose backoff is still running, or count 1 whose backoff ended,
+    each either a refused login or a timeout;
   * whether a live connection with the same settings is already open;
   * what the server does on this poll: login succeeds, is refused, or times out; and once
     logged in, the command succeeds or the session breaks;
   * what the user does and when: nothing, "Retry now" (Monitor.retry_now -> Prober.retry_now),
-    or a password change, either between polls or at each point where _fetch waits on the
+    a password change, or a change of the computer's network (Monitor's network watch ->
+    Prober.network_changed), either between polls or at each point where _fetch waits on the
     network: entering connect(), right after login, entering exec_command(), or while reading
     the command's output.
 
@@ -26,13 +28,17 @@ Properties, from the promises in README.md "Gentle on your servers":
                                  whether by searching for them, by the agent, or by naming a key file.
   P2 backoff-honored             A failure #n waits min(60 * 2^(n-1), 900) seconds: 1, 2,
                                  4 ... up to 15 minutes. The same settings are not tried again
-                                 before that wait ends unless the user clicked Retry now or
-                                 changed the password first.
+                                 before that wait ends unless the user clicked Retry now,
+                                 changed the password, or the network changed first; a network
+                                 change never cuts short the wait after a refused login.
   P3 retry-starts-over           Retry now clears the backoff (Prober.retry_now pops the failure),
                                  so a failure recorded after the click is failure #1 and waits
                                  RETRY_BASE_S, never a count carried over from before the click.
   P4 poll-survives-retry         _fetch never raises: an escaping exception aborts the whole poll,
                                  so no server's status updates that round.
+  P5 network-change-reconnects   After the network changes, the next poll that starts never runs a
+                                 command on a connection opened before the change, and tries a
+                                 server whose failure was not a refused login without waiting.
 
 The fake follows paramiko 5.1: SSHClient.close() sets _transport to None, so a later
 exec_command() raises AttributeError; reading a closed channel returns b"".
@@ -66,10 +72,11 @@ T0 = 10_000.0
 OUTPUT = "##GPU\n0, GPU-a, NVIDIA A100, 0, 5, 81920, 30\n##APPS\n##SYS\n0.1\n8\n100 50\n1000 500\n"
 
 POINTS = ["between-polls", "connect-entry", "after-login", "exec-entry", "reading-output"]
-PRIOR = ["none", "backoff c1", "backoff c2", "backoff c4", "expired c1"]
+PRIOR = ["none"] + [f"{p} {cause}" for p in ("backoff c1", "backoff c2", "backoff c4", "expired c1")
+                    for cause in ("refused", "timeout")]
 CONNECT = ["ok", "refused", "timeout"]
 EXEC = ["ok", "session-broken"]
-ACTIONS = ["none"] + [f"{a}@{p}" for a in ("retry", "password") for p in POINTS]
+ACTIONS = ["none"] + [f"{a}@{p}" for a in ("retry", "password", "network") for p in POINTS]
 
 
 @dataclass
@@ -86,6 +93,9 @@ class World:
     events: list[str] = field(default_factory=list)
     retried_at_event: int | None = None  # index into events when Retry ran
     acted_before_attempt: int | None = None  # how many attempts had happened when the user acted
+    networks: int = 0  # network changes so far
+    stale_uses: list[str] = field(default_factory=list)  # P5: commands on a connection from an old network
+    poll_network: int = 0  # networks when the current poll started
 
     def at(self, point: str) -> None:
         """A network wait in _fetch: the user's action may run here, as another thread would."""
@@ -97,6 +107,10 @@ class World:
             self.events.append(f"user clicks Retry now ({point})")
             self.retried_at_event = len(self.events)
             self.prober.retry_now(SERVER.alias)
+        elif self.action == "network":
+            self.events.append(f"the network changes ({point})")
+            self.networks += 1
+            self.prober.network_changed()
         else:
             self.events.append(f"user changes the password ({point})")
             self.password = NEW_PW
@@ -135,6 +149,7 @@ class FakeTransport:
 class FakeSSHClient:
     def __init__(self):
         self._transport = None
+        self.network = W.networks  # the network it was opened on
 
     def set_missing_host_key_policy(self, _):
         pass
@@ -158,6 +173,8 @@ class FakeSSHClient:
 
     def exec_command(self, command, timeout=None):
         W.at("exec-entry")
+        if self.network < W.poll_network:
+            W.stale_uses.append("ran the command on a connection opened before the network changed")
         chan = self._transport.open_session  # AttributeError when closed, as in paramiko
         return None, FakeChannelFile(self), None
 
@@ -185,14 +202,15 @@ def run(prior: str, live: bool, connect: str, exec_: str, action: str) -> list[s
     W = World(connect=connect, exec=exec_, action=kind, point=point)
     prober = W.prober = probe.Prober()
     if prior != "none":
-        state, count = prior.split(" c")
+        state, count, cause = prior.replace(" c", " ").split()
         retry_at = T0 + (30 if state == "backoff" else -30)
-        prober._failures[SERVER.alias] = probe._Failure(key(OLD_PW), int(count), retry_at, "earlier failure")
-        W.events.append(f"Prober remembers failure #{count}, next retry at t={retry_at - T0:+.0f}s")
+        prober._failures[SERVER.alias] = probe._Failure(key(OLD_PW), int(count), retry_at, "earlier failure",
+                                                        network=0, refused=cause == "refused")
+        W.events.append(f"Prober remembers failure #{count} ({cause}), next retry at t={retry_at - T0:+.0f}s")
     if live:
         client = FakeSSHClient()
         client._transport = FakeTransport()
-        prober._connections[SERVER.alias] = probe._Connection(key(OLD_PW), client)
+        prober._connections[SERVER.alias] = probe._Connection(key(OLD_PW), 0, client)
         W.events.append("a logged-in connection with the same settings is open")
 
     violations: list[str] = []
@@ -204,6 +222,7 @@ def run(prior: str, live: bool, connect: str, exec_: str, action: str) -> list[s
             W.connect, W.exec = "ok", "ok"
         before = len(W.attempts)
         failure_before = prober._failures.get(SERVER.alias)
+        W.poll_network = W.networks
         W.events.append(f"poll {n} starts at t={W.clock - T0:+.0f}s")
         try:
             [status] = prober.poll([SERVER], {SERVER.alias: W.password})
@@ -224,11 +243,22 @@ def run(prior: str, live: bool, connect: str, exec_: str, action: str) -> list[s
         if W.retried_at_event is not None and failure_after and failure_after.count != 1:
             violations.append(f"P3 retry-starts-over: after Retry now the backoff resumed at failure #{failure_after.count} "
                               f"instead of starting over")
-        # The user's action excuses an attempt only if it came before that attempt.
+        # The user's action excuses an attempt only if it came before that attempt, and a network
+        # change never excuses retrying a refused login.
         user_acted_first = W.acted_before_attempt is not None and W.acted_before_attempt <= len(W.attempts) - 1
+        excused = user_acted_first and not (W.action == "network" and failure_before and failure_before.refused)
         if (attempted and failure_before and failure_before.key == key(W.attempts[-1]["password"])
-                and W.attempts[-1]["t"] < failure_before.retry_at and not user_acted_first):
-            violations.append("P2 backoff-honored: tried again during backoff with nothing from the user")
+                and W.attempts[-1]["t"] < failure_before.retry_at and not excused):
+            what = "after the network changed" if user_acted_first else "with nothing from the user"
+            violations.append(f"P2 backoff-honored: tried again during a refused login's backoff {what}"
+                              if failure_before.refused and user_acted_first else
+                              f"P2 backoff-honored: tried again during backoff {what}")
+        if (W.action == "network" and W.poll_network > 0 and failure_before and not failure_before.refused
+                and not attempted):
+            violations.append("P5 network-change-reconnects: after the network changed, a server that had "
+                              "timed out still waited out its backoff")
+    for use in W.stale_uses:
+        violations.append(f"P5 network-change-reconnects: {use}")
     for a in W.attempts:
         if a["password"] and (a["keys"] or a["agent"]):
             violations.append("P1 keys-only-without-password: offered keys despite a stored password")

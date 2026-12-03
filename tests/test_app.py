@@ -38,7 +38,7 @@ def test_page_carries_settings_and_icon(isolated):
 
     from binjari.app import start_server
 
-    server, url = start_server()
+    server, _, url = start_server()
     try:
         page = urllib.request.urlopen(url).read().decode()
         icon = urllib.request.urlopen(url + "icon.png").read()
@@ -58,7 +58,7 @@ def test_check_for_updates_needs_the_token_and_wakes_the_checker(isolated, monke
     woken = []
     monkeypatch.setattr(update, "check_now", lambda: woken.append(True))
     monkeypatch.setattr(update, "start", lambda *a: None)  # no real network in tests
-    server, url = start_server()
+    server, _, url = start_server()
     try:
         page = urllib.request.urlopen(url).read().decode()
         token = page.split('const TOKEN = "')[1].split('"')[0]
@@ -97,7 +97,7 @@ def test_install_endpoint_falls_back_to_the_stored_password(isolated, monkeypatc
                                      method="POST", headers=headers)
         return urllib.request.urlopen(req)
 
-    server, url = start_server()
+    server, _, url = start_server()
     try:
         token = urllib.request.urlopen(url).read().decode().split('const TOKEN = "')[1].split('"')[0]
         with pytest.raises(urllib.error.HTTPError) as refused:
@@ -126,7 +126,7 @@ def test_edit_endpoint_changes_the_server(isolated, monkeypatch):
     monkeypatch.setattr(update, "start", lambda *a: None)
     inventory.ensure_config()
     inventory.add_server("lab1", "192.0.2.10", "alice", 22, "s3cret")
-    server, url = start_server()
+    server, _, url = start_server()
     try:
         token = urllib.request.urlopen(url).read().decode().split('const TOKEN = "')[1].split('"')[0]
         body = json.dumps({"alias": "gpu1", "hostname": "192.0.2.20", "user": "bob", "port": 2200}).encode()
@@ -137,3 +137,72 @@ def test_edit_endpoint_changes_the_server(isolated, monkeypatch):
         server.shutdown()
     assert inventory.load_servers() == [inventory.Server("gpu1", "192.0.2.20", "bob", 2200)]
     assert inventory.load_passwords(["gpu1"]) == {"gpu1": "s3cret"}
+
+
+def test_widget_gets_each_poll_and_redraws_only_when_a_gpu_or_server_changes(isolated, monkeypatch):
+    import json
+
+    from binjari import widget
+    from binjari.inventory import Server
+    from binjari.probe import Gpu, GpuUser, error_status, parse_status
+
+    inventory.ensure_config()
+    inventory.add_server("lab1", "192.0.2.10", "alice", 22, "")
+    server = Server("lab1", "192.0.2.10", "alice", 22)
+    answers = []
+    monitor = Monitor()
+    monkeypatch.setattr(monitor._prober, "poll", lambda servers, pw: [answers[-1]])
+    monkeypatch.setattr(widget, "_shown", None)
+    redraws = []
+    monkeypatch.setattr(widget, "reload_widgets", lambda: redraws.append(1))
+
+    def poll(status):
+        answers.append(status)
+        monitor.poll_once()
+        monitor.publish_widget()
+        return json.loads(widget.path().read_text())
+
+    busy = parse_status(server, "##GPU\n0, GPU-a, NVIDIA A100, 90, 40000, 81920, 60\n"
+                                "1, GPU-b, NVIDIA A100, 0, 5, 81920, 30\n##APPS\n"
+                                "GPU-a, 7, 40000, bob python train.py\n##SYS\n")
+    data = poll(busy)
+    assert data["running"] and data["servers"] == [{"alias": "lab1", "down": False, "gpus": [
+        {"free": False, "util": 90, "users": ["bob"]}, {"free": True, "util": 0, "users": []}]}]
+    hotter = parse_status(server, "##GPU\n0, GPU-a, NVIDIA A100, 97, 41000, 81920, 66\n"
+                                  "1, GPU-b, NVIDIA A100, 0, 5, 81920, 30\n##APPS\n"
+                                  "GPU-a, 7, 41000, bob python train.py\n##SYS\n")
+    assert poll(hotter)["servers"][0]["gpus"][0]["util"] == 97
+    assert len(redraws) == 1  # only the numbers moved: written, not redrawn
+    assert poll(error_status(server, "Unreachable: timed out (next retry in 60s)"))["servers"][0]["down"]
+    poll(error_status(server, "Unreachable: timed out (next retry in 50s)"))
+    assert len(redraws) == 2
+
+    monitor.publish_widget(running=False)
+    monitor.publish_widget()  # a poll that finishes while Binjari quits
+    assert not json.loads(widget.path().read_text())["running"] and len(redraws) == 3
+
+
+def test_network_change_or_waking_reconnects_at_once(isolated, monkeypatch):
+    from binjari import app
+
+    networks = iter([{"10.0.0.5"}, {"10.0.0.5"}, {"10.8.0.2"}, {"10.8.0.2"}, {"10.8.0.2"}])
+    monkeypatch.setattr(app, "network_fingerprint", lambda servers: frozenset(next(networks)))
+    inventory.ensure_config()
+    monitor = Monitor()
+    changes = []
+    monkeypatch.setattr(monitor._prober, "network_changed", lambda: changes.append(1))
+
+    woken = []
+    for slept in (False, False, False, False, True):  # first look, same, VPN up, same, woke from sleep
+        monitor._wake.clear()
+        monitor.check_network(slept)
+        woken.append(monitor._wake.is_set())
+    assert woken == [False, False, True, False, True] and len(changes) == 2
+
+
+def test_network_fingerprint_is_the_route_to_each_server():
+    from binjari.app import network_fingerprint
+    from binjari.inventory import Server
+
+    assert network_fingerprint([Server("here", "127.0.0.1", "a", 22)]) == {"127.0.0.1"}
+    assert network_fingerprint([Server("nowhere", "no-such-host.invalid", "a", 22)]) == {None}
