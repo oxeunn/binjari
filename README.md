@@ -32,6 +32,8 @@
 - **Who is running what.** Each busy GPU shows a chip per user with the memory they hold. Hover a chip to see the full commands they run, such as `python -u -m train --config ~/configs/h64.yaml`; data-loader workers fold into one line.
 - **Free at a glance.** A GPU using under 1 GiB of memory and under 10% utilization is marked `free`. The header counts them, and clicking the count lists where they are.
 - **Manage servers in the app.** Add, edit, and remove servers from the window: name, address, user, port, and password. Servers that accept your SSH key need no password. Binjari can also make a key of its own and install it on a server, which takes the password once and stores nothing.
+- **A desktop widget (macOS).** Add **Free GPUs** from the widget gallery to see each server's GPUs on the desktop: green when free, otherwise filled by utilization, with who is using it in the large size. It follows the app: open Binjari for it to stay current, and it says so when Binjari is off.
+- **Reconnects when your network changes.** When you switch Wi-Fi, connect or drop a VPN, or wake the computer, Binjari opens fresh connections and retries unreachable servers right away instead of waiting out their backoff.
 - **Updates itself.** When a newer release is out, Binjari downloads it in the background, checks it against the release's checksum, and offers **Restart to update**. If you keep working, it installs when you quit.
 - **Agentless.** Binjari connects over SSH and runs `nvidia-smi` and `ps` every 10 seconds. Nothing is installed or left running on the servers.
 
@@ -84,6 +86,7 @@ The card fills in within a few seconds. To edit a server (its name, address, use
 | Passwords | macOS Keychain or Windows Credential Manager: one entry, service `Binjari`, account `passwords` |
 | Binjari's SSH key | `id_ed25519` and `id_ed25519.pub` next to the server list |
 | View settings | `settings.json` next to the server list |
+| What the widget shows | `widget.json` next to the server list (server names, GPU use, and user names; no addresses or passwords). The widget can read only this file. |
 | Logs | `logs/binjari.log` next to the server list |
 
 The server list uses the OpenSSH config format, so you can edit it by hand; the app shows servers in the file's order. To reach the same servers with `ssh <name>` from a terminal, add this line to the top of `~/.ssh/config` on macOS:
@@ -96,7 +99,7 @@ Include "~/Library/Application Support/Binjari/ssh_config"
 
 - **One connection per server.** Each SSH connection stays open and is reused for every refresh.
 - **No failed logins.** When a password is stored, Binjari logs in with the password only, so no rejected key attempts land in the server's auth log.
-- **Backs off when a server is down.** A server that fails is retried after 1, 2, 4, and up to 15 minutes, so a wrong password cannot trip fail2ban. Changing its password retries at once.
+- **Backs off when a server is down.** A server that fails is retried after 1, 2, 4, and up to 15 minutes, so a wrong password cannot trip fail2ban. Changing its password retries at once. A network change also retries at once, except a server that refused the login: that one waits out its backoff on any network.
 
 ## Security
 
@@ -131,7 +134,7 @@ To build the installers:
 
 | Platform | Command | Output |
 | --- | --- | --- |
-| macOS | `packaging/macos/build_app.sh` | `dist/Binjari.dmg` |
+| macOS (needs Xcode) | `packaging/macos/build_app.sh` | `dist/Binjari.dmg` |
 | Windows | `uv run --group build pyinstaller --noconfirm packaging/binjari.spec`<br>then `iscc /DAppVersion=1.0.0 packaging\windows\binjari.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php) | `dist\Binjari-Setup.exe` |
 
 ### Releasing
@@ -148,13 +151,15 @@ The workflow builds and smoke-tests the DMG and the Windows installer, installs 
 
 ```
 src/binjari/
-  app.py            window, local web server, and the 10-second poller (entry point)
+  app.py            window, local web server, the 10-second poller, and the network watch (entry point)
   probe.py          collects nvidia-smi, ps, and system figures over SSH
   inventory.py      the server list and the passwords in the system keychain
+  widget.py         writes widget.json and asks macOS to redraw the widget
   dashboard.html    the page
 packaging/
   binjari.spec      PyInstaller: bundles Python and the libraries into the app
   macos/            build_app.sh (sign, DMG), dmg_settings.py, icons
+  macos/widget/     the widget (SwiftUI), its build script, and render.sh to draw it to PNGs
   windows/          binjari.iss (Inno Setup installer), icon
   make_icon.py      draws every icon
 scripts/demo.py     serves the dashboard with sample data

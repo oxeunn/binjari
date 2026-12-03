@@ -160,6 +160,7 @@ def error_status(server: Server, message: str) -> Status:
 @dataclass
 class _Connection:
     key: tuple
+    network: int  # Prober._network when it was opened; a later network cannot use it
     client: paramiko.SSHClient
 
 
@@ -169,6 +170,8 @@ class _Failure:
     count: int
     retry_at: float  # time.monotonic()
     error: str
+    network: int  # Prober._network at the attempt; a new network retries at once,
+    refused: bool  # unless the server refused the login, which must wait it out on any network
 
 
 @dataclass
@@ -179,6 +182,7 @@ class Prober:
     _failures: dict[str, _Failure] = field(default_factory=dict)
     _history: dict[tuple[str, int], deque[int]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _network: int = 0  # counts network changes (Wi-Fi, VPN, waking from sleep)
 
     def poll(self, servers: list[Server], passwords: dict[str, str]) -> list[Status]:
         with ThreadPoolExecutor(max_workers=max(1, len(servers))) as pool:
@@ -188,12 +192,13 @@ class Prober:
 
     def _fetch(self, server: Server, password: str | None) -> Status:
         key = (server.hostname, server.port, server.user, password)
+        network = self._network
         failure = self._failures.get(server.alias)
-        if failure and failure.key == key and time.monotonic() < failure.retry_at:
+        if self._still_counts(failure, key, network) and time.monotonic() < failure.retry_at:
             wait = int(failure.retry_at - time.monotonic())
             return error_status(server, f"Unreachable: {failure.error} (next retry in {wait}s)")
         try:
-            client = self._client(server, password, key)
+            client = self._client(server, password, key, network)
             _stdin, stdout, _stderr = client.exec_command(REMOTE_SCRIPT, timeout=COMMAND_TIMEOUT_S)
             status = parse_status(server, stdout.read().decode(errors="replace"))
         except (paramiko.SSHException, OSError, EOFError) as exc:
@@ -201,10 +206,11 @@ class Prober:
             # Count from the failure on record now, not the copy read before connecting: a
             # Retry now in between cleared it, and the backoff must start over.
             failure = self._failures.get(server.alias)
-            count = failure.count + 1 if failure and failure.key == key else 1
+            count = failure.count + 1 if self._still_counts(failure, key, network) else 1
             delay = min(RETRY_BASE_S * 2 ** (count - 1), RETRY_MAX_S)
             error = f"{type(exc).__name__}: {exc}"
-            self._failures[server.alias] = _Failure(key, count, time.monotonic() + delay, error)
+            self._failures[server.alias] = _Failure(key, count, time.monotonic() + delay, error, network,
+                                                    refused=isinstance(exc, paramiko.AuthenticationException))
             return error_status(server, f"Unreachable: {error} (next retry in {delay}s)")
         except Exception as exc:  # odd output from one server must not stop the others' polls
             log.exception("reading %s failed", server.alias)
@@ -212,11 +218,16 @@ class Prober:
         self._failures.pop(server.alias, None)
         return status
 
-    def _client(self, server: Server, password: str | None, key: tuple) -> paramiko.SSHClient:
+    @staticmethod
+    def _still_counts(failure: _Failure | None, key: tuple, network: int) -> bool:
+        """Whether a recorded failure still holds back this attempt and adds to its backoff."""
+        return bool(failure and failure.key == key and (failure.refused or failure.network == network))
+
+    def _client(self, server: Server, password: str | None, key: tuple, network: int) -> paramiko.SSHClient:
         with self._lock:
             conn = self._connections.get(server.alias)
         transport = conn.client.get_transport() if conn else None
-        if conn and conn.key == key and transport and transport.is_active():
+        if conn and conn.key == key and conn.network == network and transport and transport.is_active():
             return conn.client
         self._drop(server.alias)
         client = paramiko.SSHClient()
@@ -231,8 +242,15 @@ class Prober:
                        timeout=CONNECT_TIMEOUT_S, auth_timeout=CONNECT_TIMEOUT_S, banner_timeout=CONNECT_TIMEOUT_S)
         client.get_transport().set_keepalive(30)
         with self._lock:
-            self._connections[server.alias] = _Connection(key, client)
+            self._connections[server.alias] = _Connection(key, network, client)
         return client
+
+    def network_changed(self) -> None:
+        """The computer's network changed: reconnect every server at the next poll, and retry the
+        ones that failed now instead of after their backoff, except refused logins.
+
+        Only counts: closing a connection here could break a poll using it on another thread."""
+        self._network += 1
 
     def retry_now(self, alias: str) -> None:
         """Forget a server's failures so the next poll connects at once.
