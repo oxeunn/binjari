@@ -33,6 +33,7 @@
   .settings-panel section + section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
   .version { font-size: 13px; margin-bottom: 8px; }
   .version b { font-variant-numeric: tabular-nums; }
+  .version a { color: var(--accent); font-weight: 600; text-decoration: none; }
   .update-state { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
   .update-state .good { color: var(--ok); }
   .update-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -210,7 +211,7 @@
       <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <div class="settings-panel">
       <section><h2>Columns</h2><div class="segmented" id="cols"></div></section>
-      <section><h2>Version</h2><div class="version">Binjari <b>__VERSION__</b></div><div id="update-settings"></div></section>
+      <section><h2>Version</h2><div class="version">Binjari <b>__VERSION__</b> · <a href="https://github.com/oxeunn/binjari" target="_blank" rel="noopener">GitHub ↗</a></div><div id="update-settings"></div></section>
     </div></div>
   <button class="primary" id="add-btn">+ Add server</button>
 </header>
