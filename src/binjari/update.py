@@ -192,6 +192,10 @@ def _apply_macos(dmg: Path, app: Path, relaunch: bool) -> None:
     app.rename(old)
     staged.rename(app)
     shutil.rmtree(old, ignore_errors=True)
+    # The widget extension keeps running the old version, and macOS throws away what it draws
+    # ("Bundle version did not match"), leaving the widget stuck on "Binjari is off". Stop it so
+    # macOS starts the new one.
+    subprocess.run(["pkill", "-x", "BinjariWidget"], check=False)
     logger.info("updated %s", app)
     if relaunch:
         # `open` starts the app with a fresh environment; carry over BINJARI_* settings.
